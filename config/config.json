@@ -374,7 +374,7 @@
   "enabled": false,
   "low_power_active": false,
   "low_power_disabled_sensors": [],
-  "script_name": "Lpm_pvpi.py",
+  "script_name": "lpm_pvpi.py",
   "directory": "lpm_pvpi",
   "file_name": "lpm.json",
   "voltage_log_file": "pvpi_voltage_log.jsonl",

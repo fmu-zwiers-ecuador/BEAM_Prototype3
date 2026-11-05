@@ -1,12 +1,15 @@
 import importlib.util
+import json
 import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import call, patch
 
+from beamnode import paths
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-SCHEDULER_PATH = REPO_ROOT / "scripts" / "node" / "scheduler.py"
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCHEDULER_PATH = REPO_ROOT / "src" / "beamnode" / "scheduling" / "scheduler.py"
 
 
 def load_scheduler_module():
@@ -21,6 +24,27 @@ scheduler = load_scheduler_module()
 
 
 class SchedulerTimeoutTests(unittest.TestCase):
+    def test_scheduler_uses_prototype3_paths(self):
+        self.assertEqual(scheduler.CONFIG_PATH, paths.CONFIG_JSON)
+        self.assertEqual(scheduler.NODE_DIR, paths.SENSORS_DIR)
+
+    def test_atlas_script_uses_shared_directory_override(self):
+        config = {"atlas_ph": {"script_name": "log_atlas_ph.py"}}
+        expected = paths.SENSORS_DIR / "atlas_sci" / "log_atlas_ph.py"
+
+        with (
+            patch.object(scheduler, "load_config", return_value=config),
+            patch.object(scheduler.os.path, "isdir", return_value=True),
+            patch.object(scheduler.os.path, "isfile", return_value=True),
+        ):
+            result = scheduler.find_sensor_script("atlas_ph")
+
+        self.assertEqual(Path(result), expected)
+
+    def test_lpm_script_name_is_lowercase(self):
+        config = json.loads(paths.CONFIG_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(config["lpm_pvpi"]["script_name"], "lpm_pvpi.py")
+
     def test_non_audio_defaults_to_30_seconds(self):
         self.assertEqual(scheduler.get_sensor_timeout("bme280", {}), 30)
 

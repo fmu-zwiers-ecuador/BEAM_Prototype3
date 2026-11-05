@@ -11,10 +11,12 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from beamnode.paths import CONFIG_JSON, SENSORS_DIR
+
 EASTERN_TZ = ZoneInfo("America/New_York")
 
-CONFIG_PATH = "/home/pi/BEAMNode_Prototype2/scripts/node/config.json"
-NODE_DIR = "/home/pi/BEAMNode_Prototype2/scripts/node/"
+CONFIG_PATH = CONFIG_JSON
+NODE_DIR = SENSORS_DIR
 LOG_FILE = "/home/pi/logs/scheduler.log"
 
 FILE_NAMES = {
