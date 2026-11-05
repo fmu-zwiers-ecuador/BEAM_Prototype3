@@ -91,7 +91,7 @@ def find_sensor_script(sensor):
 
     if os.path.isfile(full_path):
         return full_path
-    
+
     log(f"[WARN] No .py script found in '{sensor_dir}'")
     return None
 
@@ -193,8 +193,8 @@ def scheduler_loop():
                 run_sensor_once(sensor, params)
                 last_run_times[sensor] = datetime.now(EASTERN_TZ)
             time.sleep(1)  # brief sleep to avoid tight loop
-    
-                        
+
+
         time.sleep(5)  # check every 5 seconds
 
 if __name__ == "__main__":
