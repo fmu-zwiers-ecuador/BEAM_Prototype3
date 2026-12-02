@@ -18,6 +18,7 @@ import logging
 import serial
 import time
 
+from beamnode.paths import CONFIG_JSON
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -29,9 +30,7 @@ from typing import List, Optional
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Sensor config JSON (also contains the lpm_pvpi section)
-SENSOR_CONFIG_PATH = Path(
-    "/home/pi/BEAMNode_Prototype2/scripts/node/config.json"
-)
+SENSOR_CONFIG_PATH = CONFIG_JSON
 
 # Base directory for event log output
 LOG_DIR = Path("/home/pi/logs")
