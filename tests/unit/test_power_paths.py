@@ -120,6 +120,22 @@ def test_sensor_script_uses_shared_config(script: str) -> None:
     assert not local_configs, f"{script} builds its own config path: {local_configs}"
 
 
+@pytest.mark.parametrize(
+    "script", ["sensors/anemometer/log_anm.py", "sensors/audio/record_audio.py"]
+)
+def test_fallback_data_dir_starts_at_repo_root(script: str) -> None:
+    """Without global.base_dir, data must land in <repo>/data, not inside src/."""
+    tree = ast.parse((paths.PACKAGE_ROOT / script).read_text(encoding="utf-8"))
+
+    roots = [
+        ast.unparse(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "project_root" for t in node.targets)
+    ]
+    assert roots == ["str(REPO_ROOT)"]
+
+
 def test_pvpi_defaults_preserve_thresholds(stub_serial: None, tmp_path: Path) -> None:
     module = import_power("lpm_pvpi")
 

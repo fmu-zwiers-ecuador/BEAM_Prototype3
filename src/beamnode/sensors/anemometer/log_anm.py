@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import time
 import os
 import re
-from beamnode.paths import CONFIG_JSON
+from beamnode.paths import CONFIG_JSON, REPO_ROOT
 
 EASTERN_TZ = ZoneInfo("America/New_York")
 
@@ -13,7 +13,7 @@ EASTERN_TZ = ZoneInfo("America/New_York")
 ser = serial.Serial('/dev/ttyUSB1', 9600, timeout=1)
 
 # Determine project root dynamically
-project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+project_root = str(REPO_ROOT)
 
 # Load config
 config_path = CONFIG_JSON
