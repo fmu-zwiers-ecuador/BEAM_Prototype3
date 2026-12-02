@@ -7,7 +7,7 @@
 * **Mentor/Reviewer:** Raiz Mohammed
 * **Date Started / Completed:** 2/25/2026-5/11/2026
 * **Status:** Done
-* **GitHub Link:** [https://github.com/fmu-zwiers-ecuador/BEAMNode_Prototype2/main/scripts/node/air_quality/log_pm_data.py]
+* **GitHub Link:** [https://github.com/fmu-zwiers-ecuador/BEAM_Prototype3/blob/dev/src/beamnode/sensors/air_quality/log_pm_data.py](https://github.com/fmu-zwiers-ecuador/BEAM_Prototype3/blob/dev/src/beamnode/sensors/air_quality/log_pm_data.py)
 
 ---
 
@@ -29,7 +29,7 @@ I developed a Python script to interface with the **PMSA003I particulate matter 
 ```bash
 pip3 install smbus2
 
-python3 log_pm_data.py
+PYTHONPATH=/home/pi/BEAM_Prototype3/src python3 /home/pi/BEAM_Prototype3/src/beamnode/sensors/air_quality/log_pm_data.py
 ```
 
 **Configuration (config.json):**
@@ -64,8 +64,8 @@ python3 log_pm_data.py
 
 ### **5) Code**
 
-* **Main Script:** `log_pm_data.py`
-* **Example Run:** `python3 log_pm_data.py`
+* **Main Script:** `src/beamnode/sensors/air_quality/log_pm_data.py`
+* **Example Run:** `PYTHONPATH=/home/pi/BEAM_Prototype3/src python3 /home/pi/BEAM_Prototype3/src/beamnode/sensors/air_quality/log_pm_data.py`
 
 **Data Structure Example:**
 
@@ -128,5 +128,4 @@ python3 log_pm_data.py
 ### **8) References**
 
 * [Plantower PMSA003I Datasheet](https://cdn.shopify.com/s/files/1/0176/3274/files/PMSA003I_Series_Data_Sheet_V2.4_EN.pdf)
-* [I2C Communication Overview](../docs/)
 * [SMBus2 Python Library Documentation](https://github.com/nfviso/smbus2)
