@@ -35,7 +35,7 @@ MAX_DURATION_SECONDS = anm_config.get("frequency_sec", 15) # Set to 1 hour
 start_time = time.time()
 
 # Load existing data or start fresh
-try: 
+try:
     with open(file_path, "r") as f:
         data = json.load(f)
 except (FileNotFoundError, json.JSONDecodeError):
@@ -56,7 +56,7 @@ try:
         if MAX_DURATION_SECONDS and (time.time() - start_time) >= MAX_DURATION_SECONDS:
             print(f"\nDuration limit reached ({MAX_DURATION_SECONDS}s). Stopping.")
             break
-        
+
         line = ser.readline().decode('latin-1').strip().replace('\r', '')
         if not line:
             continue

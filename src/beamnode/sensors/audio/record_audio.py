@@ -144,10 +144,10 @@ with open(master_json, "r+") as f:
         log = json.load(f)
     except Exception:
         log = {"node_id": global_config.get("node_id"), "sensor": "audio", "records": []}
-    
+
     if "records" not in log:
         log["records"] = []
-    
+
     log["records"].append(record_entry)
     f.seek(0)
     json.dump(log, f, indent=4)

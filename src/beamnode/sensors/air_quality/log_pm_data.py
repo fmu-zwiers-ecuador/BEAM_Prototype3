@@ -167,7 +167,7 @@ def parse_pms_frame(frame):
         values.append((frame[i] << 8) | frame[i + 1])
 
     now_local = datetime.now(EASTERN_TZ)
-    
+
     return {
         "pm1_0_cf1_ug_m3": values[0],
         "pm2_5_cf1_ug_m3": values[1],
