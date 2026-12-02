@@ -30,4 +30,12 @@ python -m pip install -e ".[dev]"
 python -m pytest
 ```
 
+On a sensor node, install the hardware runtime dependencies (pyserial,
+smbus2, PyAudio). PyAudio builds against PortAudio, so install that first:
+
+```bash
+sudo apt install portaudio19-dev
+python -m pip install -e ".[node]"
+```
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) before starting work.
