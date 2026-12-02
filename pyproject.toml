@@ -8,13 +8,19 @@ version = "0.0.0"
 description = "BEAM sensor node and supervisor software"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+  "python-dotenv>=1.0"
+]
 
 [project.optional-dependencies]
-node = []
+node = [
+  "pyserial>=3.5",
+  "smbus2>=0.4",
+]
 supervisor = []
 dev = [
   "pytest>=8",
+  "tzdata>=2024.1; platform_system == 'Windows'",
 ]
 
 [tool.setuptools.packages.find]
