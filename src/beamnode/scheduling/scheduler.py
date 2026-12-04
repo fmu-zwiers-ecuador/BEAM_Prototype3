@@ -5,32 +5,17 @@
 
 
 import json
-import os
 import subprocess
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from beamnode.paths import CONFIG_JSON, SENSORS_DIR
+from beamnode.paths import CONFIG_JSON, sensor_script
 
 EASTERN_TZ = ZoneInfo("America/New_York")
 
-CONFIG_PATH = CONFIG_JSON
-NODE_DIR = SENSORS_DIR
-LOG_FILE = "/home/pi/logs/scheduler.log"
-
-FILE_NAMES = {
-
-}
-
-# Atlas sensor scripts are grouped under a shared folder.
-SCRIPT_DIR_OVERRIDES = {
-    "atlas_ec": "atlas_sci",
-    "atlas_orp": "atlas_sci",
-    "atlas_rtd": "atlas_sci",
-    "atlas_do": "atlas_sci",
-    "atlas_ph": "atlas_sci"
-}
+LOG_FILE = Path("/home/pi/logs/scheduler.log")
 
 SUDO_SENSORS = {}
 
@@ -38,40 +23,23 @@ DEFAULT_SENSOR_TIMEOUT_SEC = 30
 DEFAULT_AUDIO_DURATION_SEC = 10
 AUDIO_TIMEOUT_BUFFER_SEC = 30
 
-# log funciton
+
 def log(msg):
     ts = datetime.now(EASTERN_TZ).strftime("%Y-%m-%d %H:%M:%S %Z")
     line = f"[{ts}] {msg}"
-    with open(LOG_FILE, "a") as f:
+    with LOG_FILE.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
     print(line)
 
-# create /home/pi/data if it doesn't exist
-data_dir = "/home/pi/data"
-os.makedirs(data_dir, exist_ok=True)
-
-# create /home/pi/shipping if it doesn't exist
-shipping_dir = "/home/pi/shipping"
-os.makedirs(shipping_dir, exist_ok=True)
-
-# Track last run times
-last_run_times = {}
-
-# current time
-current_time = datetime.now(EASTERN_TZ)
-
-#beginning of next hour
-start_time = (current_time + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
 
 def load_config():
     """Load frequency configuration for all sensors."""
-    with open(CONFIG_PATH, "r") as f:
+    with CONFIG_JSON.open(encoding="utf-8") as f:
         return json.load(f)
 
-def find_sensor_script(sensor):
+
+def find_sensor_script(sensor, params):
     """Find the Python script inside each sensor’s directory."""
-    config = load_config()
-    params = config.get(sensor)
     if not isinstance(params, dict):
         log(f"[WARN] Invalid config for sensor '{sensor}'")
         return None
@@ -81,19 +49,17 @@ def find_sensor_script(sensor):
         log(f"[WARN] Missing script_name for sensor '{sensor}'")
         return None
 
-    dir_name = SCRIPT_DIR_OVERRIDES.get(sensor, sensor)
-    sensor_dir = os.path.join(NODE_DIR, dir_name)
-    if not os.path.isdir(sensor_dir):
-        log(f"[WARN] Directory not found for sensor '{sensor}' ({sensor_dir})")
+    script_path = sensor_script(sensor, script_name)
+    if not script_path.parent.is_dir():
+        log(f"[WARN] Directory not found for sensor '{sensor}' ({script_path.parent})")
         return None
 
-    full_path = os.path.join(sensor_dir, script_name)
+    if script_path.is_file():
+        return script_path
 
-    if os.path.isfile(full_path):
-        return full_path
-
-    log(f"[WARN] No .py script found in '{sensor_dir}'")
+    log(f"[WARN] No .py script found in '{script_path.parent}'")
     return None
+
 
 def get_sensor_timeout(sensor, params):
     """Return the maximum runtime for one scheduled sensor invocation."""
@@ -130,19 +96,20 @@ def get_sensor_timeout(sensor, params):
 
     return configured_timeout
 
+
 def run_sensor_once(sensor, params=None):
     """Run the sensor’s Python script once."""
     if params is None:
         params = load_config().get(sensor, {})
 
-    script_path = find_sensor_script(sensor)
+    script_path = find_sensor_script(sensor, params)
     if not script_path:
         return
 
     log(f"[INFO] Running {sensor} at {datetime.now(EASTERN_TZ).strftime('%H:%M:%S %Z')}")
-    cmd = ["python3", script_path]
+    cmd = ["python3", str(script_path)]
     if sensor in SUDO_SENSORS:
-        cmd = ["sudo", "python3", script_path]
+        cmd.insert(0, "sudo")
 
     timeout_sec = get_sensor_timeout(sensor, params)
     try:
@@ -167,15 +134,13 @@ def run_sensor_once(sensor, params=None):
         log(result.stderr)
 
 
-
 def scheduler_loop():
     log("[INFO] Frequency-based Scheduler started")
     config = load_config()
 
     # Initialize last run times to "now" so they don't all start instantly
     now = datetime.now(EASTERN_TZ)
-    for sensor in config.keys():
-        last_run_times[sensor] = now
+    last_run_times = dict.fromkeys(config, now)
 
     while True:
         now = datetime.now(EASTERN_TZ)
@@ -186,7 +151,7 @@ def scheduler_loop():
             enabled = params.get("enabled", True)
             if freq_min is None or not enabled:
                 continue  # skip if no frequency defined
-            last_run = last_run_times.get(sensor)
+            last_run = last_run_times.setdefault(sensor, now)
             next_run = last_run + timedelta(minutes=freq_min)
 
             if now >= next_run:
@@ -194,15 +159,24 @@ def scheduler_loop():
                 last_run_times[sensor] = datetime.now(EASTERN_TZ)
             time.sleep(1)  # brief sleep to avoid tight loop
 
-
         time.sleep(5)  # check every 5 seconds
 
-if __name__ == "__main__":
+
+def main():
     try:
-        # wait until start time
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        Path("/home/pi/data").mkdir(parents=True, exist_ok=True)
+        Path("/home/pi/shipping").mkdir(parents=True, exist_ok=True)
+
+        now = datetime.now(EASTERN_TZ)
+        start_time = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
         log(f"[INFO] Scheduler will start at {start_time.strftime('%H:%M:%S')}")
         while datetime.now(EASTERN_TZ) < start_time:
             time.sleep(1)
         scheduler_loop()
     except KeyboardInterrupt:
         log("\n[INFO] Scheduler shutting down gracefully.")
+
+
+if __name__ == "__main__":
+    main()

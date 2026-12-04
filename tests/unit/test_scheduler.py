@@ -1,49 +1,60 @@
-import importlib.util
 import json
 import subprocess
 import unittest
-from pathlib import Path
+from datetime import datetime, timedelta
 from unittest.mock import call, patch
 
 from beamnode import paths
-
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SCHEDULER_PATH = REPO_ROOT / "src" / "beamnode" / "scheduling" / "scheduler.py"
-
-
-def load_scheduler_module():
-    spec = importlib.util.spec_from_file_location("beam_scheduler", SCHEDULER_PATH)
-    module = importlib.util.module_from_spec(spec)
-    with patch("os.makedirs"):
-        spec.loader.exec_module(module)
-    return module
-
-
-scheduler = load_scheduler_module()
+from beamnode.scheduling import scheduler
 
 
 class SchedulerTimeoutTests(unittest.TestCase):
     def test_scheduler_uses_prototype3_paths(self):
-        self.assertEqual(scheduler.CONFIG_PATH, paths.CONFIG_JSON)
-        self.assertEqual(scheduler.NODE_DIR, paths.SENSORS_DIR)
+        self.assertEqual(scheduler.CONFIG_JSON, paths.CONFIG_JSON)
+        self.assertEqual(
+            scheduler.load_config(),
+            json.loads(paths.CONFIG_JSON.read_text(encoding="utf-8")),
+        )
 
     def test_atlas_script_uses_shared_directory_override(self):
-        config = {"atlas_ph": {"script_name": "log_atlas_ph.py"}}
+        params = {"script_name": "log_atlas_ph.py"}
         expected = paths.SENSORS_DIR / "atlas_sci" / "log_atlas_ph.py"
+
+        self.assertEqual(scheduler.find_sensor_script("atlas_ph", params), expected)
+
+    def test_lpm_script_name_is_lowercase(self):
+        config = scheduler.load_config()
+        self.assertEqual(config["lpm_pvpi"]["script_name"], "lpm_pvpi.py")
+        self.assertNotIn("frequency", config["lpm_pvpi"])
+
+    def test_polling_skips_disabled_sensors_and_motion_settings(self):
+        config = scheduler.load_config()
+        self.assertFalse(config["motion_audio"]["enabled"])
+        self.assertFalse(config["motion_capture"]["enabled"])
+        self.assertFalse(config["camera"]["enabled"])
+        config["motion_audio"]["enabled"] = True
+        config["motion_capture"]["enabled"] = True
+        config["camera"]["enabled"] = True
+        config["bme280"].update(enabled=True, frequency=1)
+        start = datetime(2026, 1, 1, 12, tzinfo=scheduler.EASTERN_TZ)
+        due = start + timedelta(hours=1)
+
+        def stop_after_first_poll(seconds):
+            if seconds == 5:
+                raise KeyboardInterrupt
 
         with (
             patch.object(scheduler, "load_config", return_value=config),
-            patch.object(scheduler.os.path, "isdir", return_value=True),
-            patch.object(scheduler.os.path, "isfile", return_value=True),
+            patch.object(scheduler, "datetime") as clock,
+            patch.object(scheduler.time, "sleep", side_effect=stop_after_first_poll),
+            patch.object(scheduler, "run_sensor_once") as run,
+            patch.object(scheduler, "log"),
         ):
-            result = scheduler.find_sensor_script("atlas_ph")
+            clock.now.side_effect = [start, due, due]
+            with self.assertRaises(KeyboardInterrupt):
+                scheduler.scheduler_loop()
 
-        self.assertEqual(Path(result), expected)
-
-    def test_lpm_script_name_is_lowercase(self):
-        config = json.loads(paths.CONFIG_JSON.read_text(encoding="utf-8"))
-        self.assertEqual(config["lpm_pvpi"]["script_name"], "lpm_pvpi.py")
+        run.assert_called_once_with("bme280", config["bme280"])
 
     def test_non_audio_defaults_to_30_seconds(self):
         self.assertEqual(scheduler.get_sensor_timeout("bme280", {}), 30)
