@@ -5,8 +5,8 @@ The system watches the PIR sensor, captures high-resolution photos, records a
 short video with synchronized audio, and sends final MP4 processing to a
 background merge worker.
 
-On a normal node install, `launcher.py` is the only process owner for motion
-capture. It starts and monitors both the PIR trigger and the merge worker.
+On nodes with the launcher installed, `launcher.py` starts and monitors both the
+PIR trigger and the merge worker. On a bench checkout, run both scripts directly.
 
 ## Main Scripts
 
@@ -51,8 +51,8 @@ When motion is detected:
 
 9. It returns to the PIR loop so the node can wait for the next motion event.
 
-10. The launcher-managed `motion_merge_worker.py --watch` process picks up the
-    merge job and creates the final MP4 in the background.
+10. `motion_merge_worker.py --watch` picks up the merge job and creates the final
+    MP4 in the background.
 
 ## Event Folder Layout
 
@@ -83,43 +83,89 @@ recovery. The final combined video is `motionvid_audio_TIMESTAMP.mp4`.
 
 ## Current Capture Settings
 
-The important settings live in `config/config.json`.
-
-Current intended behavior:
-
-```json
-"motion_capture": {
-  "duration_sec": 10,
-  "start_delay_sec": 1.0,
-  "audio_preroll_sec": 1.0,
-  "audio_postroll_sec": 0.5,
-  "audio_sync_offset_sec": 1.0
-}
-```
+Add these settings to the local `config/config.json` while preserving other node
+settings. Match the camera resolution and AudioMoth device to the attached hardware.
 
 ```json
-"camera": {
-  "expected_model": "imx708",
-  "pir_response_profile": "instant",
-  "pir_sensitivity_profile": "high",
-  "motion_delay_profile": "fast",
-  "detection_range_profile": "widest",
-  "pir_warmup_sec": 5,
-  "video_bitrate": 5000000,
-  "video": {
-    "resolution": [1280, 720],
-    "fps": 16
+{
+  "global": {
+    "base_dir": "/home/pi/data"
   },
-  "pictures": {
-    "resolution": [4608, 2592],
-    "count": 3,
-    "mode": "before_video"
+  "motion_capture": {
+    "enabled": true,
+    "duration_sec": 10,
+    "start_delay_sec": 1.0,
+    "audio_preroll_sec": 1.0,
+    "audio_postroll_sec": 0.5,
+    "audio_sync_offset_sec": 1.0
+  },
+  "camera": {
+    "enabled": true,
+    "pir_gpio": 24,
+    "settle_sec": 1.0,
+    "expected_model": "imx708",
+    "pir_response_profile": "instant",
+    "pir_sensitivity_profile": "high",
+    "motion_delay_profile": "fast",
+    "detection_range_profile": "widest",
+    "pir_warmup_sec": 5,
+    "video_bitrate": 5000000,
+    "video": {
+      "resolution": [1280, 720],
+      "fps": 16
+    },
+    "pictures": {
+      "resolution": [4608, 2592],
+      "count": 3,
+      "mode": "before_video"
+    }
+  },
+  "motion_audio": {
+    "enabled": true,
+    "alsa_device": "auto"
   }
 }
 ```
 
 The photos use the Pi Camera Module 3 full 12MP still resolution. The video uses
 a lighter 720p setting so the Pi Zero can keep up more reliably.
+
+## Bench Test
+
+On a non-deployed Pi with the camera, AudioMoth, and GPIO 24 PIR attached, check
+out the PR commit you intend to test under `/home/pi/BEAM_Prototype3`. Record
+`git rev-parse HEAD`, the Pi and camera models, and the AudioMoth device from
+`arecord -l`. Ensure the Pi has Picamera2, GPIO Zero with a working pin factory,
+ALSA tools, and FFmpeg. Use a virtual environment that sees the system camera
+and GPIO packages.
+
+```bash
+cd /home/pi/BEAM_Prototype3
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -c 'import gpiozero, libcamera, picamera2'
+./deploy/systemd/disable_standalone_motion_services.sh
+```
+
+Confirm both standalone services are inactive and check for any launcher-owned
+motion processes before starting the two scripts. Ensure low-power mode is
+inactive in the local configuration. From the checkout root, start the worker and
+the trigger in separate terminals:
+
+```bash
+.venv/bin/python src/beamnode/motion/motion_merge_worker.py --watch
+.venv/bin/python src/beamnode/motion/beam_motion_trigger.py
+```
+
+Wait until the camera and PIR are armed, then trigger one event. Confirm the new
+event directory contains non-empty photos, raw H.264 and remuxed MP4, WAV and
+audio metadata, a `.merge.done.json` file, and a final MP4. Check the result with
+`ffprobe -v error -show_entries format=duration:stream=codec_type,codec_name -of json`
+followed by the final MP4 path. Record both stream types and the non-zero duration.
+Check the repository logs for successful capture and merge, verify no files were
+created under `/data` or `/logs`, and stop both test processes. Include the tested
+commit, hardware identities, paths and sizes, and duplicate-service status in
+the PR evidence.
 
 ## PIR Motion Sensitivity
 
@@ -147,7 +193,7 @@ Older aliases still work: `motion_delay_profile` is used if
 
 ## Low Power Behavior
 
-The launcher reloads `config.json` during its monitor loop. If low-power mode
+When installed, the launcher reloads `config.json` during its monitor loop. If low-power mode
 sets `low_power_active` or disables `motion_capture`, the launcher stops the
 motion trigger and merge worker instead of restarting them. The motion trigger
 also reloads config while armed and exits cleanly if low-power mode becomes
@@ -279,23 +325,22 @@ a merge job file:
 combined/motionvid_audio_TIMESTAMP.merge.json
 ```
 
-The launcher-managed `motion_merge_worker.py --watch` process watches for these
+The `motion_merge_worker.py --watch` process watches for these
 jobs and processes them independently. This keeps the camera/PIR script free to
 return to watching for motion.
 
-For a normal node, do not install `beam-motion-merge.service`. The fresh-clone
-setup installs `beamnode.service`, which runs `launcher.py`; launcher starts the
-merge worker itself.
+Use one merge-worker owner. Nodes managed by `beamnode.service` run the worker
+through `launcher.py`.
 
 To make sure old standalone services are not running:
 
 ```bash
 cd /home/pi/BEAM_Prototype3/deploy/systemd
 ./disable_standalone_motion_services.sh
-sudo systemctl restart beamnode.service
 ```
 
-Optional standalone mode only:
+Restart `beamnode.service` on nodes with the launcher installed. To run a single
+standalone worker on a node without launcher-managed motion:
 
 ```bash
 cd /home/pi/BEAM_Prototype3/deploy/systemd
@@ -328,7 +373,7 @@ If the Pi reboots during a merge, the worker will find old
 The worker writes to a temporary file first:
 
 ```text
-motionvid_audio_TIMESTAMP.mp4.tmp
+motionvid_audio_TIMESTAMP.tmp.mp4
 ```
 
 Only after ffmpeg succeeds does it rename the temp file to the final MP4. This

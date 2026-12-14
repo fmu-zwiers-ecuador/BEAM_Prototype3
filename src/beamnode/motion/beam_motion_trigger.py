@@ -24,6 +24,7 @@ import os
 import fcntl
 import re
 import subprocess
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -693,18 +694,28 @@ def queue_video_audio_merge(
         "merge_log_path": str(merge_log_path),
     }
 
-    append_merge_log(
-        merge_log_path,
-        f"QUEUED video={video_file} audio={audio_file} output={final_output}",
-    )
     try:
-        with open(merge_job_path, "w") as f:
-            json.dump(merge_job, f, indent=2)
+        # The worker discovers jobs by suffix, so publish only after the file is closed.
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", dir=merge_job_path.parent, suffix=".tmp", delete=False
+            ) as job_file:
+                temp_path = Path(job_file.name)
+                json.dump(merge_job, job_file, indent=2)
+            temp_path.replace(merge_job_path)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
     except Exception as e:
         append_merge_log(merge_log_path, f"FAILED_TO_QUEUE {e}")
         logger.warning("Could not queue final video processing; see %s", merge_log_path)
         return
 
+    append_merge_log(
+        merge_log_path,
+        f"QUEUED video={video_file} audio={audio_file} output={final_output}",
+    )
     logger.info("Final video job queued for background processing: %s", final_output)
 
 

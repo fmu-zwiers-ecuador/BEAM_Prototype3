@@ -58,6 +58,7 @@ def test_merge_service_uses_prototype3_checkout() -> None:
     text = (SYSTEMD / "beam-motion-merge.service").read_text(encoding="utf-8")
     expected = str(paths.PI_CHECKOUT / "src/beamnode/motion")
     assert f"WorkingDirectory={expected}" in text
+    assert f"Environment=PYTHONPATH={paths.PI_CHECKOUT / 'src'}" in text
     assert f"ExecStart=/usr/bin/python3 {expected}/motion_merge_worker.py" in text
     assert "BEAMNode_Prototype" not in text
 
