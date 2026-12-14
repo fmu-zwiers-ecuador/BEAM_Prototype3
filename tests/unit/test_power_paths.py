@@ -208,18 +208,71 @@ def test_pvpi_cycle_leaves_malformed_config_untouched(
     assert config.read_bytes() == MALFORMED_CONFIG
 
 
-def test_pvpi_status_does_not_write_config(
+def test_pvpi_status_cli_does_not_write_config(
     stub_serial: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """``--status`` through main() must leave config.json byte-for-byte unchanged."""
     module = import_power("lpm_pvpi")
     config = tmp_path / "config.json"
     original = b'{"bme280": {"enabled": true}}'
     config.write_bytes(original)
     monkeypatch.setattr(module, "SENSOR_CONFIG_PATH", config)
+    fake_uart = types.SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(module, "open_serial", lambda cfg: fake_uart)
+    monkeypatch.setattr(module, "read_battery_voltage", lambda ser: 12.5)
+    monkeypatch.setattr(module, "log_voltage_sample", lambda *a: None)
+    monkeypatch.setattr(sys, "argv", ["lpm_pvpi", "--status"])
 
-    module.run_status(12.5)
+    module.main()
 
     assert config.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("name", "save"), [("lpm_pvpi", "save_sensor_config"), ("low_power_mode", "save_config")]
+)
+def test_failed_config_write_preserves_original(
+    stub_serial: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    save: str,
+) -> None:
+    """A write that dies part-way (e.g. disk full) must not corrupt config.json."""
+    module = import_power(name)
+    config = tmp_path / "config.json"
+    original = b'{"bme280": {"enabled": true}}'
+    config.write_bytes(original)
+
+    def partial_dump(obj, fp, **kwargs):
+        fp.write("{")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(json, "dump", partial_dump)
+
+    with pytest.raises(OSError):
+        getattr(module, save)(config if name == "lpm_pvpi" else str(config), {"bme280": {}})
+
+    assert config.read_bytes() == original
+    assert [p.name for p in tmp_path.iterdir()] == ["config.json"], "temp file left behind"
+
+
+@pytest.mark.parametrize(
+    ("name", "save"), [("lpm_pvpi", "save_sensor_config"), ("low_power_mode", "save_config")]
+)
+def test_config_write_replaces_file(
+    stub_serial: None, tmp_path: Path, name: str, save: str
+) -> None:
+    module = import_power(name)
+    config = tmp_path / "config.json"
+    config.write_text('{"bme280": {"enabled": true}}', encoding="utf-8")
+
+    target = config if name == "lpm_pvpi" else str(config)
+
+    getattr(module, save)(target, {"bme280": {"enabled": False}})
+
+    assert json.loads(config.read_text(encoding="utf-8")) == {"bme280": {"enabled": False}}
+    assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
 
 
 def test_mppt_monitor_reads_thresholds_from_config() -> None:

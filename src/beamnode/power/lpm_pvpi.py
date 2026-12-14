@@ -15,7 +15,10 @@ Finish and reboot
 import argparse
 import json
 import logging
+import os
 import serial
+import stat
+import tempfile
 import time
 
 from beamnode.paths import CONFIG_JSON
@@ -235,8 +238,22 @@ def load_sensor_config(path: Path) -> dict:
 
 
 def save_sensor_config(path: Path, config: dict):
-    with path.open("w") as f:
-        json.dump(config, f, indent=2)
+    """Write config atomically: a failed write leaves the original file intact."""
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(config, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        if path.exists():
+            os.chmod(tmp_name, stat.S_IMODE(path.stat().st_mode))
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 # Keys that are not sensors and should never be touched
@@ -532,8 +549,10 @@ def main():
         # Abort before saving or opening UART so a bad config is never overwritten.
         logger.error("Aborting: %s", exc)
         raise SystemExit(1)
-    ensure_low_power_state(config)
-    save_sensor_config(SENSOR_CONFIG_PATH, config)
+    if not args.status:
+        # --status is read-only; only the managing modes seed the state keys.
+        ensure_low_power_state(config)
+        save_sensor_config(SENSOR_CONFIG_PATH, config)
 
     ser = open_serial(cfg)
     if ser is None:

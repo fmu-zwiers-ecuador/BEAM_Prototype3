@@ -12,7 +12,9 @@ import serial
 import time
 import logging
 import os
+import stat
 import sys
+import tempfile
 from beamnode.paths import CONFIG_JSON
 from datetime import datetime, timezone
 
@@ -205,8 +207,23 @@ STATE_DISABLED_KEY = "low_power_disabled_sensors"
 STATE_ACTIVE_KEY = "low_power_active"
 
 def save_config(path: str, config: dict) -> None:
-    with open(path, "w") as f:
-        json.dump(config, f, indent=2)
+    """Write config atomically: a failed write leaves the original file intact."""
+    directory, name = os.path.split(os.path.abspath(path))
+    fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=f".{name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(config, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.exists(path):
+            os.chmod(tmp_name, stat.S_IMODE(os.stat(path).st_mode))
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+        raise
 
 def sensor_sections(config: dict):
     for sensor_name, sensor_cfg in config.items():
