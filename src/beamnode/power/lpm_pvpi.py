@@ -217,15 +217,21 @@ def print_banner(voltage: float, mode: str, timestamp: str, cfg: LpmConfig):
 # Sensor Config
 # ─────────────────────────────────────────────────────────────────────────────
 
+class ConfigError(RuntimeError):
+    """config.json exists but cannot be used; it must never be overwritten."""
+
+
 def load_sensor_config(path: Path) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"Sensor config not found: {path}")
     try:
         with path.open("r") as f:
-            return json.load(f)
+            config = json.load(f)
     except json.JSONDecodeError as exc:
-        logger.error("Invalid JSON config: %s", exc)
-        return {"sensors": []}
+        raise ConfigError(f"Invalid JSON in {path}: {exc}") from exc
+    if not isinstance(config, dict):
+        raise ConfigError(f"Expected a JSON object in {path}")
+    return config
 
 
 def save_sensor_config(path: Path, config: dict):
@@ -406,7 +412,6 @@ def run_restore(timestamp: str, voltage: float, cfg: LpmConfig):
 def run_status(voltage: float):
     config = load_sensor_config(SENSOR_CONFIG_PATH)
     active = ensure_low_power_state(config)
-    save_sensor_config(SENSOR_CONFIG_PATH, config)
 
     enabled  = []
     disabled = []
@@ -485,20 +490,24 @@ def run_once(args, cfg: LpmConfig, ser: serial.Serial):
     ):
         print(f"[WARN] Battery critically low ({voltage:.3f}V)")
 
-    if args.restore:
-        run_restore(timestamp, voltage, cfg)
-    elif args.status:
-        run_status(voltage)
-    elif voltage <= cfg.voltage_low:
-        run_low_power_mode(timestamp, voltage, cfg)
-    elif voltage >= cfg.voltage_ok:
-        run_restore(timestamp, voltage, cfg)
-    else:
-        print(
-            f"[HOLD] Battery at {voltage:.3f}V between "
-            f"{cfg.voltage_low:.3f}V and {cfg.voltage_ok:.3f}V."
-        )
-        log_event(timestamp, "HOLD", voltage, [], cfg)
+    try:
+        if args.restore:
+            run_restore(timestamp, voltage, cfg)
+        elif args.status:
+            run_status(voltage)
+        elif voltage <= cfg.voltage_low:
+            run_low_power_mode(timestamp, voltage, cfg)
+        elif voltage >= cfg.voltage_ok:
+            run_restore(timestamp, voltage, cfg)
+        else:
+            print(
+                f"[HOLD] Battery at {voltage:.3f}V between "
+                f"{cfg.voltage_low:.3f}V and {cfg.voltage_ok:.3f}V."
+            )
+            log_event(timestamp, "HOLD", voltage, [], cfg)
+    except ConfigError as exc:
+        # Leave config.json untouched; the next poll tries again.
+        logger.error("Skipping this cycle, config not changed: %s", exc)
 
 
 def monitor(args, cfg: LpmConfig, ser: serial.Serial):
@@ -517,7 +526,12 @@ def main():
     args = parse_args()
 
     cfg = load_lpm_config(SENSOR_CONFIG_PATH)
-    config = load_sensor_config(SENSOR_CONFIG_PATH)
+    try:
+        config = load_sensor_config(SENSOR_CONFIG_PATH)
+    except (ConfigError, FileNotFoundError) as exc:
+        # Abort before saving or opening UART so a bad config is never overwritten.
+        logger.error("Aborting: %s", exc)
+        raise SystemExit(1)
     ensure_low_power_state(config)
     save_sensor_config(SENSOR_CONFIG_PATH, config)
 

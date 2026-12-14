@@ -161,6 +161,67 @@ def test_pvpi_reads_thresholds_from_config(stub_serial: None, tmp_path: Path) ->
     assert cfg.voltage_critical == PVPI_DEFAULTS["voltage_critical"]
 
 
+MALFORMED_CONFIG = b'{"global": {"node_id": "bench"}, "bme280": {"enabled": tru'
+
+
+@pytest.fixture
+def malformed_pvpi_config(
+    stub_serial: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[types.ModuleType, Path]:
+    module = import_power("lpm_pvpi")
+    config = tmp_path / "config.json"
+    config.write_bytes(MALFORMED_CONFIG)
+    monkeypatch.setattr(module, "SENSOR_CONFIG_PATH", config)
+    return module, config
+
+
+def test_pvpi_startup_aborts_on_malformed_config(
+    malformed_pvpi_config: tuple[types.ModuleType, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module, config = malformed_pvpi_config
+    opened = []
+    monkeypatch.setattr(module, "open_serial", lambda cfg: opened.append(cfg))
+    monkeypatch.setattr(sys, "argv", ["lpm_pvpi", "--status"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        module.main()
+
+    assert excinfo.value.code == 1
+    assert opened == [], "UART must not be opened with an unusable config"
+    assert config.read_bytes() == MALFORMED_CONFIG
+
+
+@pytest.mark.parametrize("voltage", [11.0, 13.0])
+def test_pvpi_cycle_leaves_malformed_config_untouched(
+    malformed_pvpi_config: tuple[types.ModuleType, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    voltage: float,
+) -> None:
+    """Low-power entry (11.0 V) and restore (13.0 V) must skip, not overwrite."""
+    module, config = malformed_pvpi_config
+    monkeypatch.setattr(module, "read_battery_voltage", lambda ser: voltage)
+    monkeypatch.setattr(module, "log_voltage_sample", lambda *a: None)
+    args = types.SimpleNamespace(restore=False, status=False, once=True)
+
+    module.run_once(args, module.LpmConfig(), ser=None)
+
+    assert config.read_bytes() == MALFORMED_CONFIG
+
+
+def test_pvpi_status_does_not_write_config(
+    stub_serial: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = import_power("lpm_pvpi")
+    config = tmp_path / "config.json"
+    original = b'{"bme280": {"enabled": true}}'
+    config.write_bytes(original)
+    monkeypatch.setattr(module, "SENSOR_CONFIG_PATH", config)
+
+    module.run_status(12.5)
+
+    assert config.read_bytes() == original
+
+
 def test_mppt_monitor_reads_thresholds_from_config() -> None:
     source = (POWER_DIR / "low_power_mode.py").read_text(encoding="utf-8")
 
