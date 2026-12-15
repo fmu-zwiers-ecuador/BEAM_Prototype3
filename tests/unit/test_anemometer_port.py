@@ -186,3 +186,19 @@ def test_detect_anemometer_without_config_file(tmp_path) -> None:
 
     assert detect_anemometer() is True
     assert writes == [("anemometer", "enabled", True)]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        paths.PACKAGE_ROOT / "sensors" / "anemometer" / "log_anm.py",
+        DETECT,
+        paths.REPO_ROOT / "tests" / "hardware" / "check_anemometer.py",
+    ],
+    ids=lambda p: p.name,
+)
+def test_anemometer_port_literals_removed(path) -> None:
+    text = path.read_text(encoding="utf-8")
+
+    assert "/dev/ttyUSB0" not in text
+    assert "/dev/ttyUSB1" not in text
