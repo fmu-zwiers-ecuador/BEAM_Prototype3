@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ast
+import json
 import logging
 from types import SimpleNamespace
 
 import pytest
 
+from beamnode import paths
+from beamnode.hardware import serial_ports
 from beamnode.hardware.serial_ports import (
     DEFAULT_ANEMOMETER_BAUD,
     SerialPortNotFound,
@@ -112,3 +116,73 @@ def test_anemometer_baud_from_config() -> None:
 
 def test_anemometer_missing_config_section() -> None:
     assert resolve_anemometer_port(None, fake(ch340("/dev/ttyACM0"))).device == "/dev/ttyACM0"
+
+
+# ---- detect.py and the other callers -------------------------------------------------------
+
+DETECT = paths.PACKAGE_ROOT / "cli" / "detect.py"
+
+
+def load_detect_anemometer(config_path, devices):
+    """Run detect.py's real anemometer functions without importing detect.py.
+
+    detect.py needs spidev, RPi.GPIO and picamera2 and runs every detector on import,
+    so only the anemometer functions are compiled, with serial and config writes stubbed.
+    """
+    source = DETECT.read_text(encoding="utf-8")
+    wanted = {"_load_anemometer_cfg", "detect_anemometer"}
+    nodes = [
+        n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name in wanted
+    ]
+    assert {n.name for n in nodes} == wanted
+
+    writes: list[tuple[str, str, object]] = []
+    list_ports = SimpleNamespace(comports=lambda: list(devices))
+    namespace = {
+        "json": json,
+        "serial": SimpleNamespace(tools=SimpleNamespace(list_ports=list_ports)),
+        "CONFIG_PATH": str(config_path),
+        "SerialPortNotFound": serial_ports.SerialPortNotFound,
+        "resolve_anemometer_port": serial_ports.resolve_anemometer_port,
+        "set_config_flag": lambda path, section, key, value: writes.append((section, key, value)),
+    }
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(DETECT), "exec"), namespace)
+    return namespace["detect_anemometer"], writes
+
+
+@pytest.fixture
+def legacy_config(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"anemometer": {"serial_port": "/dev/ttyUSB1"}}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "devices",
+    [
+        (ch340("/dev/ttyUSB0"), victron("/dev/ttyUSB1")),
+        (victron("/dev/ttyUSB0"), ch340("/dev/ttyUSB1")),
+        (ch340("/dev/ttyUSB1"),),
+    ],
+    ids=["anemometer-first", "victron-first", "anemometer-only"],
+)
+def test_detect_anemometer_present_with_other_usb_serial(legacy_config, devices) -> None:
+    detect_anemometer, writes = load_detect_anemometer(legacy_config, devices)
+
+    assert detect_anemometer() is True
+    assert writes == [("anemometer", "enabled", True)]
+
+
+def test_detect_anemometer_absent_when_only_victron(legacy_config) -> None:
+    detect_anemometer, writes = load_detect_anemometer(legacy_config, [victron("/dev/ttyUSB1")])
+
+    assert detect_anemometer() is False
+    assert writes == [("anemometer", "enabled", False)]
+
+
+def test_detect_anemometer_without_config_file(tmp_path) -> None:
+    missing = tmp_path / "missing.json"
+    detect_anemometer, writes = load_detect_anemometer(missing, [ch340("/dev/ttyUSB0")])
+
+    assert detect_anemometer() is True
+    assert writes == [("anemometer", "enabled", True)]
