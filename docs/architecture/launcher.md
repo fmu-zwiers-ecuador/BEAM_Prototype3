@@ -1,59 +1,45 @@
-  
-**BEAM Student Task Documentation Template**
+# Node launcher
 
-Use this template to record your work clearly. Keep it short but complete so others can understand and reproduce your results.
+`beamnode.service` runs the launcher on the node. For a bench run, install
+the package in the Python environment that has access to the node's hardware
+dependencies. From the repository root, run
+`python3 src/beamnode/cli/launcher.py`. The launcher finds repository files
+through `beamnode.paths` and reads `config/config.json` after detection. It
+runs Python children with the same interpreter.
 
----
+| Step or child | When it runs | Where to look |
+| --- | --- | --- |
+| USB backup permissions | Runs once at startup with `sudo -n`. A missing script, timeout, or nonzero exit is logged and startup continues. | `/home/pi/logs/launcher.log` |
+| Detection | Runs once before loading configuration. An unreadable config stops startup. | `/home/pi/logs/launcher.log` and the detection process's own output |
+| Time sync and network readiness | With `global.lora_enabled`, sends the LoRa time request once. Otherwise it waits up to six minutes for a ping to the supervisor at `10.42.0.30`. | `/home/pi/logs/launcher.log` and `/home/pi/logs/time_request.log` for LoRa |
+| Scheduler | Required at startup. The launcher checks for exits and attempts to restart it after five seconds. | `/home/pi/logs/launcher.log` and inherited stdout/stderr |
+| Motion trigger | Runs when `motion_capture.enabled` and `camera.enabled` are set and the node is out of low-power mode. | `/home/pi/logs/motion_output.log` |
+| Motion merge worker | Runs when `motion_capture.enabled` and `motion_capture.merge_worker_enabled` are set and the node is out of low-power mode. It watches the configured motion event directory. | `/home/pi/logs/motion_video_processing.log` for stdout/stderr |
+| Low-power monitor | Starts one backend when exactly one of `low_power_mode.enabled` or `lpm_pvpi.enabled` is set. Both enabled is a configuration error and neither backend starts. | `/home/pi/logs/low_power_mode_output.log` or `/home/pi/logs/lpm_pvpi_output.log` |
+| Shipping | Runs synchronously if the launcher reaches the first 30 seconds of 13:00 Eastern with LoRa disabled. The launcher pauses for 31 seconds after the attempt to avoid a second launch in the same window. | `/home/pi/logs/shipping.log`, launcher log and inherited stdout/stderr |
 
-**Basic Info**
+The monitor normally polls every ten seconds. It reloads config to decide
+whether to start or stop the motion children. A child exit triggers a restart
+attempt while it is enabled. The monitor also retries a low-power backend
+that exits after starting. Restart the launcher after changing the low-power
+backend selection.
 
-* **Task Title:** Automatic Running System  
-* **Student(s):** Jackson Roberts  
-* **Mentor/Reviewer:** Dr. Paul Zwiers / Raiz Mohammed  
-* **Date Started:  / Completed:** 01/26/2026  
-* **Status:** Done  
-* **GitHub Link:** https://github.com/fmu-zwiers-ecuador/BEAMNode\_Prototype1/blob/main/scripts/node/launcher.py
+A missing child path is logged with the expected location. The launcher
+requires the scheduler at startup. If a child repeatedly exits, check its
+configured enable flags, the launcher and child logs, and whether the ported
+script and its dependencies are installed.
 
-**1\) Summary** I wrote launcher.py to act as the "brain" of the node. It coordinates when other scripts (detection, scheduling, and shipping) should run.
+## Bench recovery check
 
-**2\) Goals**
+On a non-deployed Pi with all dependent ports present, stop
+`beamnode.service` and any overlapping cron jobs or standalone motion and
+power services before starting the launcher manually.
 
-* **Main goal(s):** Run detect.py once, keep scheduler.py running forever, and run shipping.py daily at 13:00.  
-* **How do we know it works?** Check launcher.log for the "13:00 Target reached" message.
-
-**3\) Setup**
-
-* **Hardware:** Raspberry Pi.  
-* **Software:** Python 3.11.  
-* **Install/run steps:** python3 launcher.py
-
-**4\) Method**
-
-* Used subprocess.run for synchronous tasks (must finish before moving on).  
-* Used subprocess.Popen for the scheduler so it can run in the background while the launcher monitors the clock.  
-* Implemented a while True loop with time.sleep(10) to save CPU power.
-
-**5\) Code**
-
-* **Main script(s):** `launcher.py`  
-* **Important snippet:**
-
-Python
-
-if now.hour \== 13 and now.minute \== 0 and 0 \<= now.second \<= 30:
-
-    log("13:00 Target reached. Running Shipping.py...")
-
-    run\_script\_sync(SHIPPING\_PATH)
-
-    time.sleep(31) \# Prevent double trigger
-
-**6\) Testing**
-
-* **Method:** Change system time to 12:59:50 and watch the logs at 13:00.  
-* **Results:** The launcher correctly identified the time and executed the shipping script.
-
-**7\) Lessons & Next Steps**
-
-* **Problems:** Initially, the script triggered shipping.py multiple times in one minute. Adding time.sleep(31) fixed this.
-
+1. Confirm detection runs and record the command and PID of each configured
+   child. Confirm the selected low-power backend is the only one running.
+2. Terminate the scheduler child. Check the launcher log and confirm one
+   replacement PID appears within about 15 seconds under normal polling.
+   Repeat the exit check for enabled motion and merge children.
+3. Press Ctrl-C during monitoring. The launcher terminates its managed
+   children and kills any that exceed the shutdown wait. Confirm the child
+   PIDs are gone before restarting the service.

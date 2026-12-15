@@ -1,49 +1,44 @@
 #!/usr/bin/env python3
-# launcher.py - Master controller for BEAMNode Prototype 1
-# Responsibilities: Startup Detection, Scheduler Maintenance, and 13:00 Shipping.
-# Motion capture is intentionally manual-run only.
+# Start and monitor the node processes and run scheduled shipping.
 
-import subprocess
-import os
-import time
-import sys
-import shutil
 import json
-from beamnode.paths import REPO_ROOT
-from beamnode.paths import CONFIG_JSON
+import os
+import subprocess
+import sys
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+from beamnode.paths import CONFIG_JSON, PACKAGE_ROOT, REPO_ROOT
 
 EASTERN_TZ = ZoneInfo("America/New_York")
 
 # --- CONFIGURATION ---
-DETECT_PATH = os.path.join(REPO_ROOT, "/src/beamnode/cli/detect.py")
-SCHEDULER_PATH = os.path.join(REPO_ROOT, "scheduling/scheduler.py")
-MOTION_TRIGGER_PATH = os.path.join(REPO_ROOT, "motion/beam_motion_trigger.py")
-MOTION_MERGE_WORKER_PATH = os.path.join(REPO_ROOT, "motion/motion_merge_worker.py")
-PROJECT_ROOT = "/home/pi/BEAMNode_Prototype3"
-NODE_USB_BACKUP_PERMISSIONS_PATH = os.path.join(
-    PROJECT_ROOT,
-    REPO_ROOT, "deploy/setup/set_node_usb_backup_permissions.sh",
+DETECT_PATH = PACKAGE_ROOT / "cli" / "detect.py"
+SCHEDULER_PATH = PACKAGE_ROOT / "scheduling" / "scheduler.py"
+SHIPPING_PATH = PACKAGE_ROOT / "storage" / "shipping.py"
+MOTION_TRIGGER_PATH = PACKAGE_ROOT / "motion" / "beam_motion_trigger.py"
+MOTION_MERGE_WORKER_PATH = PACKAGE_ROOT / "motion" / "motion_merge_worker.py"
+LORA_TIME_REQUEST_PATH = PACKAGE_ROOT / "transport" / "lora" / "node_time_request.py"
+NODE_USB_BACKUP_PERMISSIONS_PATH = (
+    REPO_ROOT / "deploy" / "setup" / "set_node_usb_backup_permissions.sh"
 )
-POWER_DIR = "/home/pi/BEAMNode_Prototype3/src/beamnode/power"
+POWER_DIR = PACKAGE_ROOT / "power"
 LOW_POWER_BACKENDS = {
     "mppt": {
         "config_key": "low_power_mode",
-        "path": os.path.join(POWER_DIR, "low_power_mode.py"),
+        "path": POWER_DIR / "low_power_mode.py",
         "log_path": "/home/pi/logs/low_power_mode_output.log",
     },
     "pvpi": {
         "config_key": "lpm_pvpi",
-        "path": os.path.join(POWER_DIR, "lpm_pvpi.py"),
+        "path": POWER_DIR / "lpm_pvpi.py",
         "log_path": "/home/pi/logs/lpm_pvpi_output.log",
     },
 }
 DATA_DIR = "/home/pi/data"
-SHIPPING_DIR = "src/beamnode/storage/shipping.py"
 LOG_PATH = "/home/pi/logs/launcher.log"
 SHIPPING_LOG_PATH = "/home/pi/logs/shipping.log"
-SHIPPING_PATH = os.path.join(REPO_ROOT, "shipping_queuing/shipping.py")
 DETECT_LOG_PATH = "/home/pi/logs/detect_output.log"
 MOTION_LOG_PATH = "/home/pi/logs/motion_output.log"
 MOTION_MERGE_LOG_PATH = "/home/pi/logs/motion_video_processing.log"
@@ -52,7 +47,7 @@ _MOTION_LOG_HANDLE = None
 _MOTION_MERGE_LOG_HANDLE = None
 _LOW_POWER_LOG_HANDLE = None
 
-# config is loaded in __main__ after detect.py finishes.
+# Config is loaded in main() after detect.py finishes.
 config = {}
 
 
@@ -99,7 +94,7 @@ def run_script_sync(path):
     """Runs a script and waits for it to finish (Synchronous)."""
     if os.path.exists(path):
         log(f"Executing: {path}")
-        result = subprocess.run(["python3", path])
+        result = subprocess.run([sys.executable, path])
         return result.returncode
     else:
         log(f"ERROR: File not found at {path}")
@@ -147,9 +142,9 @@ def start_scheduler_async():
     """Starts the original scheduler.py in the background (Asynchronous)."""
     if os.path.exists(SCHEDULER_PATH):
         log(f"Starting Background Scheduler: {SCHEDULER_PATH}")
-        return subprocess.Popen(["python3", SCHEDULER_PATH])
+        return subprocess.Popen([sys.executable, SCHEDULER_PATH])
     else:
-        log(f"CRITICAL ERROR: Scheduler script missing.")
+        log(f"CRITICAL ERROR: Scheduler script missing at {SCHEDULER_PATH}")
         return None
 
 def low_power_active():
@@ -206,7 +201,7 @@ def start_low_power_monitor_async():
     ensure_log_file(backend["log_path"])
     _LOW_POWER_LOG_HANDLE = open(backend["log_path"], "a")
     return subprocess.Popen(
-        ["python3", script_path],
+        [sys.executable, script_path],
         stdout=_LOW_POWER_LOG_HANDLE,
         stderr=_LOW_POWER_LOG_HANDLE,
     )
@@ -233,20 +228,20 @@ def start_motion_trigger_async():
         log("Motion trigger disabled because motion_capture.enabled is false in config.json")
         return None
 
-    cam_config = config["camera"]
+    cam_config = config.get("camera", {})
     enabled = cam_config.get("enabled")
 
     if not enabled:
         log("Motion trigger disabled because camera.enabled is false in config.json")
         return None
 
-    if os.path.exists(MOTION_TRIGGER_PATH) and enabled:
+    if os.path.exists(MOTION_TRIGGER_PATH):
         log(f"Starting Motion Trigger: {MOTION_TRIGGER_PATH}")
         global _MOTION_LOG_HANDLE
         ensure_log_file(MOTION_LOG_PATH)
         _MOTION_LOG_HANDLE = open(MOTION_LOG_PATH, "a")
         return subprocess.Popen(
-            ["python3", MOTION_TRIGGER_PATH],
+            [sys.executable, MOTION_TRIGGER_PATH],
             stdout=_MOTION_LOG_HANDLE,
             stderr=_MOTION_LOG_HANDLE,
         )
@@ -292,23 +287,22 @@ def warn_if_legacy_low_power_services_active():
                 "Disable it so only the config-selected low-power monitor runs."
             )
 
-def start_motion_merge_worker_async():
-    """Starts final-video processing worker in the background."""
-    motion_config = config.get("motion_capture", {})
+def motion_merge_worker_enabled():
+    """Return whether the merge worker should be running."""
+    return motion_capture_enabled() and config.get("motion_capture", {}).get("merge_worker_enabled")
 
-    if not motion_capture_enabled():
-        log("Motion merge worker disabled because motion_capture.enabled is false in config.json")
+
+def start_motion_merge_worker_async():
+    """Start final-video processing in the background."""
+    if not motion_merge_worker_enabled():
+        log("Motion merge worker disabled in config.json")
         return None
 
-    enabled = motion_config.get("merge_worker_enabled")
+    motion_config = config.get("motion_capture", {})
     queue_dir = os.path.join(
         config.get("global", {}).get("base_dir", DATA_DIR),
         motion_config.get("directory", "motion_events"),
     )
-
-    if not enabled:
-        log("Motion merge worker disabled in config.json")
-        return None
 
     if os.path.exists(MOTION_MERGE_WORKER_PATH):
         log(f"Starting Motion Merge Worker: {MOTION_MERGE_WORKER_PATH}")
@@ -317,7 +311,7 @@ def start_motion_merge_worker_async():
         _MOTION_MERGE_LOG_HANDLE = open(MOTION_MERGE_LOG_PATH, "a")
         return subprocess.Popen(
             [
-                "python3",
+                sys.executable,
                 MOTION_MERGE_WORKER_PATH,
                 "--watch",
                 "--queue-dir",
@@ -348,48 +342,19 @@ def terminate_process(proc, name):
 
 def run_lora_time_request():
     """Run the lora time request script to sync time with supervisor."""
-    TIME_REQUEST_PATH = "/home/pi/BEAMNode_Prototype3/src/beamnode/transport/lora/node_time_request.py"
-    if os.path.exists(TIME_REQUEST_PATH):
-        log(f"Running LoRa Time Request: {TIME_REQUEST_PATH}")
-        result = subprocess.run(["/usr/bin/python3", TIME_REQUEST_PATH])
+    if os.path.exists(LORA_TIME_REQUEST_PATH):
+        log(f"Running LoRa Time Request: {LORA_TIME_REQUEST_PATH}")
+        result = subprocess.run([sys.executable, LORA_TIME_REQUEST_PATH])
         if result.returncode == 0:
             log("LoRa Time Request completed successfully.")
         else:
             log(f"LoRa Time Request failed with exit code {result.returncode}.")
     else:
-        log(f"ERROR: LoRa Time Request script missing at {TIME_REQUEST_PATH}")
+        log(f"ERROR: LoRa Time Request script missing at {LORA_TIME_REQUEST_PATH}")
 
 
-def move_data_to_shipping():
-    """Move everything in /home/pi/data to /home/pi/shipping and clear data folder."""
-    if not os.path.exists(DATA_DIR):
-        log(f"Data directory not found: {DATA_DIR}")
-        return
-
-    os.makedirs(SHIPPING_DIR, exist_ok=True)
-
-    moved_any = False
-    for entry in os.listdir(DATA_DIR):
-        src = os.path.join(DATA_DIR, entry)
-        dest = os.path.join(SHIPPING_DIR, entry)
-        try:
-            shutil.move(src, dest)
-            log(f"Moved {src} -> {dest}")
-            moved_any = True
-        except Exception as e:
-            log(f"ERROR moving {src} -> {dest}: {e}")
-
-    if not moved_any:
-        log("No data to move from /home/pi/data")
-
-    # Ensure /home/pi/data exists and is empty
-    try:
-        os.makedirs(DATA_DIR, exist_ok=True)
-    except Exception as e:
-        log(f"ERROR ensuring data dir exists: {e}")
-
-
-if __name__ == "__main__":
+def main():
+    global config
     log("=== BEAMNode System Startup ===")
 
     setup_node_usb_backup_permissions()
@@ -409,8 +374,8 @@ if __name__ == "__main__":
         log("Config loaded successfully.")
     except Exception as e:
         log(f"CRITICAL ERROR: Could not read {CONFIG_JSON} after detect.py: {e}")
-        sys.exit(1)
-    
+        return 1
+
     log("Current configuration:")
     #
     for section, keys in config.items():
@@ -425,7 +390,7 @@ if __name__ == "__main__":
     if not lora_enabled:
         start = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         log(f"Startup time: {start}")
-        log("Waiting for network connection to supervisor... (5 minutes max)")
+        log("Waiting for network connection to supervisor... (6 minutes max)")
         while True and (datetime.now() - datetime.strptime(start, "%Y-%m-%d %H:%M:%S")).seconds < 360:
             try:
                 result = subprocess.run(
@@ -444,25 +409,19 @@ if __name__ == "__main__":
         log("LoRa is enabled. Skipping network connection check and proceeding to time sync.")
         run_lora_time_request()
 
-    log("Daily data move scheduled for 18:00 Eastern")
+    sched_proc = start_scheduler_async()
+    if sched_proc is None:
+        log("Failed to initialize scheduler. System exiting.")
+        return 1
 
-    # --- 1b. REQUIREMENT: Start motion services on startup ---
     warn_if_motion_services_active()
     warn_if_legacy_low_power_services_active()
     merge_proc = start_motion_merge_worker_async()
     motion_proc = start_motion_trigger_async()
     low_power_proc = start_low_power_monitor_async()
 
-    # --- 2. REQUIREMENT: Start original scheduler and keep it going ---
-    sched_proc = start_scheduler_async()
-
-    if sched_proc is None:
-        log("Failed to initialize scheduler. System exiting.")
-        sys.exit(1)
-
     # --- 3. MONITORING LOOP ---
     log("Entering master monitoring loop...")
-    last_data_move_date = None
     while True:
         try:
             now = datetime.now(EASTERN_TZ)
@@ -489,7 +448,7 @@ if __name__ == "__main__":
                 time.sleep(5)
                 motion_proc = start_motion_trigger_async()
 
-            if not motion_capture_enabled():
+            if not motion_merge_worker_enabled():
                 if merge_proc is not None and merge_proc.poll() is None:
                     log("Motion merge worker no longer enabled by config; stopping it")
                     terminate_process(merge_proc, "motion merge worker")
@@ -532,3 +491,9 @@ if __name__ == "__main__":
         except Exception as e:
             log(f"Unexpected monitor error: {e}")
             time.sleep(10)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
