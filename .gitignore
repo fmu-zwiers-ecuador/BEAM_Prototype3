@@ -226,7 +226,6 @@ __marimo__/
 # BEAM runtime output
 /data/
 /shipping/
-/config/config.json
 /logs/*
 !/logs/.gitkeep
 
