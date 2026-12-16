@@ -10,9 +10,9 @@ runs Python children with the same interpreter.
 | Step or child | When it runs | Where to look |
 | --- | --- | --- |
 | USB backup permissions | Runs once at startup with `sudo -n`. A missing script, timeout, or nonzero exit is logged and startup continues. | `/home/pi/logs/launcher.log` |
-| Detection | Runs once before loading configuration. An unreadable config stops startup. | `/home/pi/logs/launcher.log` and the detection process's own output |
+| Detection | Runs once before loading configuration. An unreadable config stops startup. | `/home/pi/logs/detect.log` and `/home/pi/logs/launcher.log` |
 | Time sync and network readiness | With `global.lora_enabled`, sends the LoRa time request once. Otherwise it waits up to six minutes for a ping to the supervisor at `10.42.0.30`. | `/home/pi/logs/launcher.log` and `/home/pi/logs/time_request.log` for LoRa |
-| Scheduler | Required at startup. The launcher checks for exits and attempts to restart it after five seconds. | `/home/pi/logs/launcher.log` and inherited stdout/stderr |
+| Scheduler | Required at startup. The launcher checks for exits and attempts to restart it after five seconds. | `/home/pi/logs/scheduler.log` and `/home/pi/logs/launcher.log` |
 | Motion trigger | Runs when `motion_capture.enabled` and `camera.enabled` are set and the node is out of low-power mode. | `/home/pi/logs/motion_output.log` |
 | Motion merge worker | Runs when `motion_capture.enabled` and `motion_capture.merge_worker_enabled` are set and the node is out of low-power mode. It watches the configured motion event directory. | `/home/pi/logs/motion_video_processing.log` for stdout/stderr |
 | Low-power monitor | Starts one backend when exactly one of `low_power_mode.enabled` or `lpm_pvpi.enabled` is set. Both enabled is a configuration error and neither backend starts. | `/home/pi/logs/low_power_mode_output.log` or `/home/pi/logs/lpm_pvpi_output.log` |
@@ -31,9 +31,12 @@ script and its dependencies are installed.
 
 ## Bench recovery check
 
-On a non-deployed Pi with all dependent ports present, stop
+Run this check on a non-deployed Pi after the deployment port in [#11]
+provides `deploy/setup/set_node_usb_backup_permissions.sh`. Stop
 `beamnode.service` and any overlapping cron jobs or standalone motion and
 power services before starting the launcher manually.
+
+[#11]: https://github.com/fmu-zwiers-ecuador/BEAM_Prototype3/issues/11
 
 1. Confirm detection runs and record the command and PID of each configured
    child. Confirm the selected low-power backend is the only one running.

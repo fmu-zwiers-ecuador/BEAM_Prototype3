@@ -14,6 +14,24 @@ from beamnode import paths
 from beamnode.cli import launcher
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        launcher.DETECT_PATH,
+        launcher.SCHEDULER_PATH,
+        launcher.SHIPPING_PATH,
+        launcher.MOTION_TRIGGER_PATH,
+        launcher.MOTION_MERGE_WORKER_PATH,
+        launcher.LORA_TIME_REQUEST_PATH,
+        launcher.LOW_POWER_BACKENDS["mppt"]["path"],
+        launcher.LOW_POWER_BACKENDS["pvpi"]["path"],
+    ],
+    ids=lambda path: path.name,
+)
+def test_python_target_exists_in_checkout(path):
+    assert path.is_file(), path
+
+
 @pytest.fixture
 def node(monkeypatch):
     config = {
@@ -126,6 +144,30 @@ def test_missing_scheduler_logs_its_path_and_exits(node):
     assert launcher.main() == 1
     node.log.assert_any_call(f"CRITICAL ERROR: Scheduler script missing at {missing}")
     node.popen.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("missing", "message"),
+    [
+        (launcher.DETECT_PATH, "ERROR: File not found at"),
+        (launcher.LORA_TIME_REQUEST_PATH, "ERROR: LoRa Time Request script missing at"),
+        (launcher.MOTION_TRIGGER_PATH, "ERROR: Motion trigger script missing at"),
+        (launcher.MOTION_MERGE_WORKER_PATH, "ERROR: Motion merge worker missing at"),
+        (launcher.LOW_POWER_BACKENDS["mppt"]["path"], "ERROR: Low-power script missing for mppt:"),
+        (launcher.NODE_USB_BACKUP_PERMISSIONS_PATH, "USB backup permission setup script missing:"),
+    ],
+    ids=["detection", "lora", "motion-trigger", "merge-worker", "low-power", "usb-setup"],
+)
+def test_missing_optional_target_is_logged_and_skipped(node, missing, message):
+    node.config["global"]["lora_enabled"] = True
+    node.exists.side_effect = lambda path: path != missing
+
+    assert launcher.main() == 0
+
+    node.log.assert_any_call(f"{message} {missing}")
+    assert all(missing not in entry.args[0] for entry in node.run.call_args_list)
+    assert missing not in node.children
+    assert len(node.children[launcher.SCHEDULER_PATH]) == 1
 
 
 @pytest.mark.parametrize("enabled", [False, True])
