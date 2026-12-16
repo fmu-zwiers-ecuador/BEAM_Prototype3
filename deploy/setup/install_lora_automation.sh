@@ -138,7 +138,8 @@ SUPERVISOR_ONCALENDAR="*-*-* $(to_calendar_time "$LORA_RECEIVE_TIME")"
 # The installer runs as root, but every LoRa process runs as pi.  Prepare the
 # directory and existing log files for that runtime user so rerunning the
 # installer also repairs files left behind by older deployments.
-install -d -o pi -g pi -m 0755 "$LOG_DIR"
+PI_GID=$(id -g pi)
+install -d -o pi -g "$PI_GID" -m 0755 "$LOG_DIR"
 for log_name in \
   lora_send.log \
   lora_listen.log \
@@ -152,7 +153,7 @@ do
     exit 1
   fi
   touch "$log_path"
-  chown pi:pi "$log_path"
+  chown "pi:$PI_GID" "$log_path"
   chmod 0644 "$log_path"
 done
 
