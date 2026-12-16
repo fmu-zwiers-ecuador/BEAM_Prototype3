@@ -2,10 +2,16 @@
 set -euo pipefail
 
 DATA_DIR="/home/pi/data"
-MOUNT_POINT="/home/pi/usbmnt"
+MOUNT_POINT="${BEAM_SUPERVISOR_USB_MOUNT:-/home/pi/usbmnt}"
 MOUNT_CMD="$(command -v mount)"
 CP_CMD="$(command -v cp)"
 DRIVE="/dev/sda1"
+if [[ -n "${BEAM_SUPERVISOR_USB_MOUNT:-}" ]]; then
+    mountpoint -q "$MOUNT_POINT" || { echo "BEAMdrive is not mounted at $MOUNT_POINT." >&2; exit 1; }
+    # Systemd setup provisions the mount. Keep all data writes unprivileged.
+    cp -r "$DATA_DIR" "$MOUNT_POINT/"
+    exit
+fi
 mkdir -p "$MOUNT_POINT"
 
 # Check if the drive is mounted
@@ -34,7 +40,7 @@ if cp -r "$DATA_DIR" "$MOUNT_POINT/"; then
 elif sudo -n "$CP_CMD" -r "$DATA_DIR" "$MOUNT_POINT/"; then
     echo "Copy completed with passwordless sudo."
 else
-    echo "ERROR: Could not copy $DATA_DIR to $MOUNT_POINT without a password. Run installation_bash/set_retryservice.sh once to install the passwordless copy rule."
+    echo "ERROR: Could not copy $DATA_DIR to $MOUNT_POINT. Check the USB mount and pi permissions."
     exit 1
 fi
 

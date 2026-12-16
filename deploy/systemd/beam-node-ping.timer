@@ -1,0 +1,9 @@
+[Unit]
+Description=Check BEAM node reachability every ten minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/10:00
+Unit=beam-node-ping.service
+
+[Install]
+WantedBy=timers.target

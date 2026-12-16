@@ -162,7 +162,7 @@ if [[ "$ROLE" == node && "$LORA_ENABLED" == true ]]; then
   date_rule=$(mktemp /etc/sudoers.d/.beamnode-date.XXXXXX)
   trap 'rm -f "$date_rule"' EXIT
   cat > "$date_rule" <<'EOF'
-pi ALL=(ALL) NOPASSWD: /bin/date
+pi ALL=(root) NOPASSWD: /usr/bin/date ^-s [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$
 EOF
   chmod 0440 "$date_rule"
   if ! visudo -cf "$date_rule"; then

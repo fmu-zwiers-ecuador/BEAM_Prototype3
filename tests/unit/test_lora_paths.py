@@ -107,7 +107,7 @@ def test_lora_installer_uses_split_prototype3_directories() -> None:
     assert 'chmod 0644 "$log_path"' in text
     assert 'cp "$UNIT_DIR/lora-node-send.service" "$SYSTEMD_DIR/"' in text
     assert 'cp "$UNIT_DIR/lora-supervisor-receive.service" "$SYSTEMD_DIR/"' in text
-    assert "pi ALL=(ALL) NOPASSWD: /bin/date" in text
+    assert "pi ALL=(root) NOPASSWD: /usr/bin/date ^-s [0-9]{4}-[0-9]{2}-[0-9]{2}" in text
     assert "NOPASSWD: /usr/bin/python3" not in text
     assert 'if ! visudo -cf "$date_rule"' in text
     assert 'mv -fT "$date_rule" "$SUDOERS_DATE_FILE"' in text

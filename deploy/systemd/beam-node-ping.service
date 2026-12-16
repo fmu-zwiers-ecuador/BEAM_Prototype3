@@ -1,0 +1,12 @@
+[Unit]
+Description=Check BEAM node reachability
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/BEAM_Prototype3
+Environment=PYTHONPATH=/home/pi/BEAM_Prototype3/src
+ExecStart=/usr/bin/flock -n -E 75 /home/pi/logs/supervisor-state.lock /home/pi/.venvs/beamnode/bin/python -u /home/pi/BEAM_Prototype3/src/beamnode/supervisor/ping_nodes_10min.py
+SuccessExitStatus=75
