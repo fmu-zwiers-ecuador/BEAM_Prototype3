@@ -10,12 +10,12 @@ A central **Supervisor Raspberry Pi** collects data from **node** Pis over the B
 
 1. Each node moves its collected data into `/home/pi/shipping/` as one folder named `data-<node_id>-<UTC timestamp>` (see [node-shipping.md](node-shipping.md)).
 2. The supervisor pings every node every 10 minutes and records alive/dead state in `config/node_states.json`.
-3. Once a day (19:00) the supervisor runs `retryqueue.py`, which for each active node:
+3. At 13:10 Eastern, `retryqueue.timer` starts `retryqueue.py`, which for each active node:
    - backs up the node's shipping folder to the node's own USB drive (a failed backup only logs a warning),
-   - pulls the folder with `rsync` into `/home/pi/usbmnt/data/` on the supervisor,
+   - pulls the folder with `rsync` into `/mnt/beamnode-usb/data/` on the supervisor,
    - deletes the node's shipping folder after a successful pull,
    - retries failed or offline nodes for up to 5 rounds.
-4. After the node loop, the supervisor copies `/home/pi/usbmnt/data/` to the NAS and to the local BEAMdrive. **Only if both succeed** is `/home/pi/usbmnt/data/` cleared.
+4. After the node loop, the supervisor attempts both the NAS transfer and the local BEAMdrive copy. It clears the landing directory after both report success.
 
 Only `node1`, `node2` and `node3` are processed (`ACTIVE_NODE_NAMES` in `retryqueue.py`). The other entries in `node_states.json` are skipped.
 
@@ -26,10 +26,10 @@ The repository is checked out at `/home/pi/BEAM_Prototype3` on every Pi.
 | Purpose | Path |
 |---|---|
 | Node shipping script | `src/beamnode/storage/shipping.py` |
-| Node USB backup helper | `src/beamnode/storage/move_shipping_to_beamdrive.sh` |
+| Node USB mount helper source | `deploy/setup/set_node_usb_backup_permissions.sh` |
 | Supervisor ping script | `src/beamnode/supervisor/ping_nodes_10min.py` |
 | Supervisor queue script | `src/beamnode/supervisor/retryqueue.py` |
-| Retry shell logic | `src/beamnode/supervisor/retrylogic.sh` |
+| Supervisor timer installer | `deploy/setup/set_retryservice.sh` |
 | Supervisor BEAMdrive copy | `src/beamnode/supervisor/move_supervisor_data_to_beamdrive.sh` |
 | Node state file | `config/node_states.json` |
 | Node settings | `config/config.json` |
@@ -41,7 +41,7 @@ Runtime locations on the Pis:
 |---|---|
 | Node data being collected | `/home/pi/data/` |
 | Node shipping folder | `/home/pi/shipping/` |
-| Supervisor landing folder (on USB `/dev/sda1`) | `/home/pi/usbmnt/data/` |
+| Supervisor landing folder on the labeled BEAMdrive | `/mnt/beamnode-usb/data/` |
 | Supervisor queue log | `/home/pi/logs/queue.log` |
 | Supervisor ping log | `/home/pi/logs/ping.log` |
 | Node USB backup log | `/home/pi/logs/node_usb_backup.log` (on each node) |
@@ -66,13 +66,7 @@ Writes are atomic (temp file, fsync, rename), and the previous good copy is kept
 
 ## Installation (supervisor)
 
-```bash
-cd /home/pi/BEAM_Prototype3
-python3 -m venv .venv
-.venv/bin/pip install -e .
-```
-
-`retryqueue.py` imports `beamnode.paths` and `python-dotenv`, so it must be run with the interpreter that has the package installed. Create `/home/pi/BEAM_Prototype3/.env`:
+Follow the [supervisor setup](../deployment/initial-node-or-supervisor-setup.md) and create `/home/pi/BEAM_Prototype3/.env`:
 
 ```
 NAS_PATH=user@nas-host
@@ -80,17 +74,11 @@ NAS_PATH=user@nas-host
 
 The script appends `:/BEAM_test_data/FEC/` to this value to form the `scp` destination.
 
-Cron entries (install as user `pi`, never with sudo):
-
-```
-*/10 * * * * /home/pi/BEAM_Prototype3/.venv/bin/python /home/pi/BEAM_Prototype3/src/beamnode/supervisor/ping_nodes_10min.py
-0 19 * * * /home/pi/BEAM_Prototype3/.venv/bin/python /home/pi/BEAM_Prototype3/src/beamnode/supervisor/retryqueue.py
-```
-
-Check with `crontab -l`. To run the queue by hand:
+Use the service for a manual run so it prepares the mount and acquires the shared node-state lock:
 
 ```bash
-/home/pi/BEAM_Prototype3/.venv/bin/python /home/pi/BEAM_Prototype3/src/beamnode/supervisor/retryqueue.py
+systemctl list-timers retryqueue.timer beam-node-ping.timer
+sudo systemctl start retryqueue.service
 ```
 
 ## Recovery
@@ -111,11 +99,9 @@ Log lines: `node state file missing` or `Could not read JSON (...)`.
 
 ### Supervisor USB is not mounted or not writable
 
-Log lines: `Mounting /dev/sda1 ...`, `Could not create ...`, or a warning that the path is on a `vfat`/`exfat` filesystem and not writable.
-
-1. Check the mount: `findmnt /home/pi/usbmnt` and `ls -ld /home/pi/usbmnt/data`.
-2. The script tries a remount with `uid`/`gid`/`umask` for user `pi`. On FAT/exFAT drives `chown` cannot work, so the mount options must be fixed.
-3. Run the USB permissions script once with sudo: `set_node_usb_backup_permissions.sh` (it also updates `/etc/fstab` so the fix survives reboots).
+1. Run `journalctl -u retryqueue.service -b` and confirm a volume labeled `BEAMdrive` is attached.
+2. Check `findmnt --mountpoint /mnt/beamnode-usb` and `sudo -u pi test -w /mnt/beamnode-usb/data`.
+3. If the volume is mounted elsewhere, inspect it and unmount it before restarting the retry service. The service runs the mount helper before each retry.
 
 ### NAS backup fails
 
@@ -142,6 +128,6 @@ State-file writes are atomic, so a full disk no longer leaves an empty `node_sta
 
 ## Notes
 
-- Do not run cron setup with sudo; the jobs must belong to user `pi`.
+- Setup retires the old BEAM cron jobs. See [autostart](../deployment/autostart.md) for service ownership and backup locations.
 - Keep `config/node_states.json` writable by `pi`.
 - Shell scripts must use LF line endings. CI fails on CRLF.

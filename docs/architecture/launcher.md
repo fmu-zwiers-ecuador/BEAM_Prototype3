@@ -9,7 +9,7 @@ runs Python children with the same interpreter.
 
 | Step or child | When it runs | Where to look |
 | --- | --- | --- |
-| USB backup permissions | Runs once at startup with `sudo -n`. A missing script, timeout, or nonzero exit is logged and startup continues. | `/home/pi/logs/launcher.log` |
+| USB backup permissions | Runs the installed `/usr/local/sbin/beamnode-usb-backup-permissions` helper once at startup with `sudo -n`. A missing helper, timeout, or nonzero exit is logged and startup continues. | `/home/pi/logs/launcher.log` |
 | Detection | Runs once before loading configuration. An unreadable config stops startup. | `/home/pi/logs/detect.log` and `/home/pi/logs/launcher.log` |
 | Time sync and network readiness | With `global.lora_enabled`, sends the LoRa time request once. Otherwise it waits up to six minutes for a ping to the supervisor at `10.42.0.30`. | `/home/pi/logs/launcher.log` and `/home/pi/logs/time_request.log` for LoRa |
 | Scheduler | Required at startup. The launcher checks for exits and attempts to restart it after five seconds. | `/home/pi/logs/scheduler.log` and `/home/pi/logs/launcher.log` |
@@ -32,9 +32,10 @@ script and its dependencies are installed.
 ## Bench recovery check
 
 Use a non-deployed Pi with the sensors and power hardware for the cases you
-want to verify. If the USB setup script is absent, expect a warning in
-`/home/pi/logs/launcher.log` and continued startup. USB backup permissions
-are verified separately. [Deployment issue #11](https://github.com/fmu-zwiers-ecuador/BEAM_Prototype3/issues/11)
+want to verify. If the installed USB helper is absent, expect a warning in
+`/home/pi/logs/launcher.log` and continued startup. The
+[Pi setup guide](../deployment/initial-node-or-supervisor-setup.md) covers
+installation and the writable USB mount check.
 
 1. In a bench checkout, check out the PR commit and record its ID, the Pi model,
    and the attached hardware. Back up `config/config.json` outside the checkout
