@@ -2,6 +2,7 @@
 
 Usage: python tests/hardware/check_anemometer.py [--port PATH] [--baud N]
 
+--port is opened exactly as given, so either numbered device can be inspected.
 Without --port, the port is chosen like the logger does: anemometer.serial_port
 from config/config.json, else the single CH340 (1a86:7523) USB serial port.
 """
@@ -10,9 +11,12 @@ import argparse
 import json
 import sys
 
-import serial
-
-from beamnode.hardware.serial_ports import SerialPortNotFound, resolve_anemometer_port
+from beamnode.hardware.serial_ports import (
+    DEFAULT_ANEMOMETER_BAUD,
+    SerialPortChoice,
+    SerialPortNotFound,
+    resolve_anemometer_port,
+)
 from beamnode.paths import CONFIG_JSON
 
 
@@ -24,19 +28,28 @@ def load_anemometer_config():
         return {}
 
 
+def choose_port(port, baud, anm_config, comports=None):
+    """An explicit --port wins as typed; otherwise resolve like the logger."""
+    anm_config = dict(anm_config or {})
+    if baud:
+        anm_config["baud_rate"] = baud
+    if port:
+        return SerialPortChoice(
+            port, int(anm_config.get("baud_rate") or DEFAULT_ANEMOMETER_BAUD), "--port"
+        )
+    return resolve_anemometer_port(anm_config, comports)
+
+
 def main():
+    import serial  # pyserial is in the "node" extra
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", help="serial device, e.g. a /dev/serial/by-id/... path")
     parser.add_argument("--baud", type=int, help="baud rate (default: config or 9600)")
     args = parser.parse_args()
 
-    anm_config = dict(load_anemometer_config())
-    if args.port:
-        anm_config["serial_port"] = args.port
-    if args.baud:
-        anm_config["baud_rate"] = args.baud
     try:
-        choice = resolve_anemometer_port(anm_config)
+        choice = choose_port(args.port, args.baud, load_anemometer_config())
     except SerialPortNotFound as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1

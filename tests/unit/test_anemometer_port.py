@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
 import logging
 from types import SimpleNamespace
@@ -249,3 +250,35 @@ def test_detect_anemometer_configured_port_missing(tmp_path, capsys) -> None:
     assert writes == [("anemometer", "enabled", False)]
     out = capsys.readouterr().out
     assert BY_ID in out and "/dev/ttyUSB0 0403:6015" in out
+
+
+def load_check_anemometer():
+    path = paths.REPO_ROOT / "tests" / "hardware" / "check_anemometer.py"
+    spec = importlib.util.spec_from_file_location("check_anemometer", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_check_anemometer_port_argument_is_literal() -> None:
+    """Review of #50: --port /dev/ttyUSB1 must not be treated as the legacy auto value."""
+    check = load_check_anemometer()
+    legacy = {"serial_port": "/dev/ttyUSB1", "baud_rate": 19200}
+
+    choice = check.choose_port("/dev/ttyUSB1", None, legacy, fake(ch340("/dev/ttyUSB0")))
+
+    assert (choice.device, choice.baud_rate, choice.source) == ("/dev/ttyUSB1", 19200, "--port")
+
+
+def test_check_anemometer_baud_argument_wins() -> None:
+    choice = load_check_anemometer().choose_port("/dev/ttyUSB0", 115200, {"baud_rate": 9600})
+
+    assert choice.baud_rate == 115200
+
+
+def test_check_anemometer_without_port_resolves_like_logger() -> None:
+    ports = fake(victron("/dev/ttyUSB1"), ch340("/dev/ttyUSB0"))
+
+    choice = load_check_anemometer().choose_port(None, None, {"serial_port": "/dev/ttyUSB1"}, ports)
+
+    assert (choice.device, choice.source) == ("/dev/ttyUSB0", "usb-id")
