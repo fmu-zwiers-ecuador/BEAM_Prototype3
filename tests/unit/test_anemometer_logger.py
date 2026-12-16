@@ -138,3 +138,26 @@ def test_anemometer_logger_appends_to_existing_data(monkeypatch, log_anm, config
 def test_anemometer_logger_missing_config_exits_nonzero(log_anm, tmp_path, capsys) -> None:
     assert log_anm.main(tmp_path / "missing.json", lambda: []) == 1
     assert "Cannot read anemometer config" in capsys.readouterr().err
+
+
+def test_anemometer_logger_whitespace_only_exits_nonzero(
+    monkeypatch, log_anm, config_path, capsys
+) -> None:
+    """Review of #50: bytes that strip to nothing still count as received."""
+    use_fake_serial(monkeypatch, log_anm, [b"\r\n", b"   \n", b"\t\r\n"])
+
+    assert log_anm.main(config_path, lambda: [ch340("/dev/ttyUSB0")]) == 2
+
+    err = capsys.readouterr().err
+    assert "Received 3 lines" in err
+    assert "no data received" not in err
+
+
+def test_anemometer_logger_timeouts_only_is_not_an_error(
+    monkeypatch, log_anm, config_path, capsys
+) -> None:
+    use_fake_serial(monkeypatch, log_anm, [b"", b""])
+
+    assert log_anm.main(config_path, lambda: [ch340("/dev/ttyUSB0")]) == 0
+
+    assert "no data received" in capsys.readouterr().err

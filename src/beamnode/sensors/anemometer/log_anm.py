@@ -104,10 +104,14 @@ def main(config_path=CONFIG_JSON, comports=None) -> int:
                 print(f"\nDuration limit reached ({max_duration_seconds}s). Stopping.")
                 break
 
-            line = ser.readline().decode('latin-1').strip().replace('\r', '')
+            raw_line = ser.readline()
+            if not raw_line:  # read timed out with no bytes
+                continue
+            # Count before stripping: whitespace-only bytes are still data from the device.
+            received += 1
+            line = raw_line.decode('latin-1').strip().replace('\r', '')
             if not line:
                 continue
-            received += 1
 
             parts = parse_data_line(line)
 
