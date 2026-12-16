@@ -10,6 +10,7 @@ vendor/product id, and fails loudly when it cannot tell.
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -56,6 +57,20 @@ def _default_comports() -> list[Any]:
     from serial.tools import list_ports  # pyserial is in the "node" extra
 
     return list(list_ports.comports())
+
+
+def port_is_present(
+    device: str,
+    comports: Callable[[], Iterable[Any]] | None = None,
+    realpath: Callable[[str], str] = os.path.realpath,
+) -> bool:
+    """True when ``device`` names an attached serial port.
+
+    A ``/dev/serial/by-id/...`` symlink is followed to its ``/dev/ttyUSBn`` target, so a
+    configured by-id path counts as present only while that adapter is plugged in.
+    """
+    names = {device, realpath(device)}
+    return any(p.device in names for p in (comports or _default_comports)())
 
 
 def _configured_port(value: Any) -> str | None:

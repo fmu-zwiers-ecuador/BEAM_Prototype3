@@ -123,12 +123,14 @@ def test_anemometer_missing_config_section() -> None:
 DETECT = paths.PACKAGE_ROOT / "cli" / "detect.py"
 
 
-def load_detect_anemometer(config_path, devices):
+def load_detect_anemometer(config_path, devices, links=None):
     """Run detect.py's real anemometer functions without importing detect.py.
 
     detect.py needs spidev, RPi.GPIO and picamera2 and runs every detector on import,
     so only the anemometer functions are compiled, with serial and config writes stubbed.
+    ``links`` maps by-id paths to the ``/dev/ttyUSBn`` they point at while plugged in.
     """
+    links = links or {}
     source = DETECT.read_text(encoding="utf-8")
     wanted = {"_load_anemometer_cfg", "detect_anemometer"}
     nodes = [
@@ -144,6 +146,10 @@ def load_detect_anemometer(config_path, devices):
         "CONFIG_PATH": str(config_path),
         "SerialPortNotFound": serial_ports.SerialPortNotFound,
         "resolve_anemometer_port": serial_ports.resolve_anemometer_port,
+        "describe_port": serial_ports.describe_port,
+        "port_is_present": lambda device, comports: serial_ports.port_is_present(
+            device, comports, realpath=lambda d: links.get(d, d)
+        ),
         "set_config_flag": lambda path, section, key, value: writes.append((section, key, value)),
     }
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(DETECT), "exec"), namespace)
@@ -202,3 +208,44 @@ def test_anemometer_port_literals_removed(path) -> None:
 
     assert "/dev/ttyUSB0" not in text
     assert "/dev/ttyUSB1" not in text
+
+
+def test_anemometer_port_present_by_device_name() -> None:
+    assert serial_ports.port_is_present("/dev/ttyUSB1", fake(ch340("/dev/ttyUSB1")))
+
+
+def test_anemometer_port_present_follows_by_id_link() -> None:
+    present = serial_ports.port_is_present(
+        BY_ID, fake(ch340("/dev/ttyUSB1")), realpath={BY_ID: "/dev/ttyUSB1"}.get
+    )
+
+    assert present
+
+
+def test_anemometer_port_absent_when_link_missing() -> None:
+    # An unplugged adapter's by-id symlink is gone, so realpath returns the path unchanged.
+    assert not serial_ports.port_is_present(BY_ID, fake(victron("/dev/ttyUSB0")), lambda d: d)
+
+
+def test_detect_anemometer_configured_port_present(tmp_path) -> None:
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"anemometer": {"serial_port": BY_ID}}), encoding="utf-8")
+    devices = [victron("/dev/ttyUSB0"), ch340("/dev/ttyUSB1")]
+
+    detect_anemometer, writes = load_detect_anemometer(config, devices, {BY_ID: "/dev/ttyUSB1"})
+
+    assert detect_anemometer() is True
+    assert writes == [("anemometer", "enabled", True)]
+
+
+def test_detect_anemometer_configured_port_missing(tmp_path, capsys) -> None:
+    """Review of #50: a configured by-id path alone must not count as present."""
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"anemometer": {"serial_port": BY_ID}}), encoding="utf-8")
+
+    detect_anemometer, writes = load_detect_anemometer(config, [victron("/dev/ttyUSB0")])
+
+    assert detect_anemometer() is False
+    assert writes == [("anemometer", "enabled", False)]
+    out = capsys.readouterr().out
+    assert BY_ID in out and "/dev/ttyUSB0 0403:6015" in out

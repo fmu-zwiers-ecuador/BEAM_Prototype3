@@ -25,6 +25,9 @@ all choose the port the same way:
 }
 ```
 
+Detection only reports the anemometer present when the configured port is actually
+attached; a by-id path disappears while its adapter is unplugged.
+
 Find the by-id path on the Pi with `ls -l /dev/serial/by-id/`. If two CH340 devices are
 attached, auto-selection is ambiguous and `serial_port` must be set.
 

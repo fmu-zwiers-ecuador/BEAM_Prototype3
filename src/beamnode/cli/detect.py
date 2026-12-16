@@ -22,7 +22,12 @@ import serial
 import serial.tools.list_ports
 from picamera2 import Picamera2
 
-from beamnode.hardware.serial_ports import SerialPortNotFound, resolve_anemometer_port
+from beamnode.hardware.serial_ports import (
+    SerialPortNotFound,
+    describe_port,
+    port_is_present,
+    resolve_anemometer_port,
+)
 from beamnode.paths import CONFIG_JSON
 
 CONFIG_PATH = str(CONFIG_JSON)
@@ -326,10 +331,18 @@ def _load_anemometer_cfg():
 
 def detect_anemometer():
     """Mark the anemometer present when its port resolves by config or USB id."""
+    comports = serial.tools.list_ports.comports
     try:
-        choice = resolve_anemometer_port(
-            _load_anemometer_cfg(), serial.tools.list_ports.comports
-        )
+        choice = resolve_anemometer_port(_load_anemometer_cfg(), comports)
+        # A configured port is used without enumerating, so confirm it is attached.
+        if choice.source == "config" and not port_is_present(choice.device, comports):
+            seen = "; ".join(describe_port(p) for p in comports()) or "none"
+            print(
+                f"Arduino/Anemometer not detected: configured port {choice.device} "
+                f"is not attached. Ports seen: {seen}"
+            )
+            set_config_flag(CONFIG_PATH, "anemometer", "enabled", False)
+            return False
     except SerialPortNotFound as e:
         print(f"Arduino/Anemometer not detected: {e}")
         set_config_flag(CONFIG_PATH, "anemometer", "enabled", False)
