@@ -226,6 +226,9 @@ __marimo__/
 # BEAM runtime output
 /data/
 /shipping/
-/config/config.json
 /logs/*
 !/logs/.gitkeep
+
+# BEAM node state runtime artifacts
+config/node_states.json.bak
+config/.node_states.*.tmp

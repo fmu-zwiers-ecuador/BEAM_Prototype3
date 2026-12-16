@@ -1,8 +1,12 @@
 # Configuration examples
 
-This directory contains versioned examples only. Runtime node settings will
-live under `/etc/beamnode/`, while detected inventory and live state will live
-under `/var/lib/beamnode/`.
+During the port, node scripts read the checked-in defaults in
+[`config.json`](config.json). Apply node-specific settings on the Pi and keep
+those changes local. See the [configuration guide](../docs/configuration/config-json.md)
+for scheduler fields.
+
+Runtime node settings will move to `/etc/beamnode/`, with detected inventory
+and live state under `/var/lib/beamnode/`.
 
 The example files remain intentionally empty until the typed configuration
 schema is implemented.
