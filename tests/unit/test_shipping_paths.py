@@ -46,7 +46,8 @@ def test_shipping_constants_use_shared_prototype3_paths() -> None:
 
     for root in (paths.PACKAGE_ROOT, REPO / "config", REPO / "deploy"):
         for path in root.rglob("*"):
-            if path.is_file():
+            # This script refers to legacy commands to retire them from cron.
+            if path.is_file() and path != REPO / "deploy/systemd/crontabs.sh":
                 text = path.read_text(encoding="utf-8", errors="ignore")
                 assert "BEAMNode_Prototype2" not in text, path
                 assert "supervisor/data_collection" not in text, path

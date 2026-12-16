@@ -39,6 +39,11 @@ SYSTEMD_DIR="/etc/systemd/system"
 LOG_DIR="/home/pi/logs"
 CONFIG_PATH="$PROJECT_ROOT/config/config.json"
 
+if [[ ! -r "$LORA_DIR/node_send.py" || ! -r "$LORA_DIR/supervisor_receive.py" ]]; then
+  echo "LoRa runtime scripts are missing from $LORA_DIR." >&2
+  exit 1
+fi
+
 read_lora_config() {
   /usr/bin/python3 - "$CONFIG_PATH" <<'PY'
 import json
@@ -153,19 +158,21 @@ done
 
 # Allow time sync script to set system clock without sudo prompt
 SUDOERS_DATE_FILE="/etc/sudoers.d/beamnode-date"
-cat > "$SUDOERS_DATE_FILE" <<'EOF'
+if [[ "$ROLE" == node && "$LORA_ENABLED" == true ]]; then
+  date_rule=$(mktemp /etc/sudoers.d/.beamnode-date.XXXXXX)
+  trap 'rm -f "$date_rule"' EXIT
+  cat > "$date_rule" <<'EOF'
 pi ALL=(ALL) NOPASSWD: /bin/date
 EOF
-chmod 440 "$SUDOERS_DATE_FILE"
-if ! visudo -cf "$SUDOERS_DATE_FILE" >/dev/null 2>&1; then
-  echo "ERROR: Invalid sudoers file: $SUDOERS_DATE_FILE" >&2
+  chmod 0440 "$date_rule"
+  if ! visudo -cf "$date_rule"; then
+    echo "ERROR: Invalid sudoers file: $SUDOERS_DATE_FILE" >&2
+    exit 1
+  fi
+  mv -fT "$date_rule" "$SUDOERS_DATE_FILE"
+else
   rm -f "$SUDOERS_DATE_FILE"
-  exit 1
 fi
-
-
-
-chmod +x "$LORA_DIR/node_send.py" "$LORA_DIR/supervisor_receive.py"
 
 if [[ "$ROLE" == "node" ]]; then
   echo "Config check: lora.enabled=$LORA_ENABLED, send_time=$LORA_SEND_TIME"

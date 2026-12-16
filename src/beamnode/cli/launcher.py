@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from beamnode.paths import CONFIG_JSON, PACKAGE_ROOT, REPO_ROOT
+from beamnode.paths import CONFIG_JSON, PACKAGE_ROOT
 
 EASTERN_TZ = ZoneInfo("America/New_York")
 
@@ -20,9 +20,7 @@ SHIPPING_PATH = PACKAGE_ROOT / "storage" / "shipping.py"
 MOTION_TRIGGER_PATH = PACKAGE_ROOT / "motion" / "beam_motion_trigger.py"
 MOTION_MERGE_WORKER_PATH = PACKAGE_ROOT / "motion" / "motion_merge_worker.py"
 LORA_TIME_REQUEST_PATH = PACKAGE_ROOT / "transport" / "lora" / "node_time_request.py"
-NODE_USB_BACKUP_PERMISSIONS_PATH = (
-    REPO_ROOT / "deploy" / "setup" / "set_node_usb_backup_permissions.sh"
-)
+NODE_USB_BACKUP_PERMISSIONS_PATH = "/usr/local/sbin/beamnode-usb-backup-permissions"
 POWER_DIR = PACKAGE_ROOT / "power"
 LOW_POWER_BACKENDS = {
     "mppt": {
@@ -109,7 +107,7 @@ def setup_node_usb_backup_permissions():
     log(f"Setting up node USB backup permissions: {NODE_USB_BACKUP_PERMISSIONS_PATH}")
     try:
         result = subprocess.run(
-            ["sudo", "-n", "bash", NODE_USB_BACKUP_PERMISSIONS_PATH],
+            ["sudo", "-n", NODE_USB_BACKUP_PERMISSIONS_PATH],
             capture_output=True,
             text=True,
             timeout=60,
@@ -130,7 +128,7 @@ def setup_node_usb_backup_permissions():
         log(f"USB backup permission setup errors: {result.stderr.strip()}")
 
     if result.returncode == 0:
-        log("USB backup permissions are ready")
+        log("USB backup permission setup completed")
     else:
         log(
             "WARNING: USB backup permission setup failed with exit code "

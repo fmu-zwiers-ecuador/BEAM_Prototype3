@@ -1,0 +1,17 @@
+[Unit]
+Description=BEAM node launcher
+After=network.target mesh-boot.service
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/BEAM_Prototype3
+Environment=PYTHONPATH=/home/pi/BEAM_Prototype3/src
+ExecStart=/home/pi/.venvs/beamnode/bin/python -u /home/pi/BEAM_Prototype3/src/beamnode/cli/launcher.py
+Restart=always
+RestartSec=10s
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

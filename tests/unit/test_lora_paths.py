@@ -109,7 +109,8 @@ def test_lora_installer_uses_split_prototype3_directories() -> None:
     assert 'cp "$UNIT_DIR/lora-supervisor-receive.service" "$SYSTEMD_DIR/"' in text
     assert "pi ALL=(ALL) NOPASSWD: /bin/date" in text
     assert "NOPASSWD: /usr/bin/python3" not in text
-    assert 'if ! visudo -cf "$SUDOERS_DATE_FILE"' in text
+    assert 'if ! visudo -cf "$date_rule"' in text
+    assert 'mv -fT "$date_rule" "$SUDOERS_DATE_FILE"' in text
     assert 'rm -f "$SUDOERS_DATE_FILE"' in text
     assert "visudo -cf \"$SUDOERS_DATE_FILE\" >/dev/null 2>&1 || true" not in text
     assert "BEAMNode_Prototype2" not in text

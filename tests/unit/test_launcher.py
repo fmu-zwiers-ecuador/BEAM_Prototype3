@@ -114,7 +114,7 @@ def test_startup_runs_required_scripts_from_shared_paths(node, config_key, filen
     package = root / "src" / "beamnode"
     node.open_file.assert_any_call(root / "config" / "config.json", "r")
     assert [entry.args[0] for entry in node.run.call_args_list[:3]] == [
-        ["sudo", "-n", "bash", root / "deploy" / "setup" / "set_node_usb_backup_permissions.sh"],
+        ["sudo", "-n", "/usr/local/sbin/beamnode-usb-backup-permissions"],
         [sys.executable, package / "cli" / "detect.py"],
         [sys.executable, package / "transport" / "lora" / "node_time_request.py"],
     ]

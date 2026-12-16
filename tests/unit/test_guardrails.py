@@ -54,7 +54,9 @@ def test_production_code_does_not_mention_prototype2() -> None:
     offenders = [
         _rel(p)
         for p in _files("src", "deploy", suffixes=TEXT_SUFFIXES)
-        if "BEAMNode_Prototype2" in p.read_text(encoding="utf-8", errors="ignore")
+        # Cron retirement recognizes old commands so it can remove them.
+        if _rel(p) != "deploy/systemd/crontabs.sh"
+        and "BEAMNode_Prototype2" in p.read_text(encoding="utf-8", errors="ignore")
     ]
     assert not offenders, f"Prototype2 referenced in: {offenders}"
 
