@@ -31,18 +31,52 @@ script and its dependencies are installed.
 
 ## Bench recovery check
 
-Run this check on a non-deployed Pi after the deployment port in [#11]
-provides `deploy/setup/set_node_usb_backup_permissions.sh`. Stop
-`beamnode.service` and any overlapping cron jobs or standalone motion and
-power services before starting the launcher manually.
+Use a non-deployed Pi with the sensors and power hardware for the cases you
+want to verify. If the USB setup script is absent, expect a warning in
+`/home/pi/logs/launcher.log` and continued startup. USB backup permissions
+are verified separately. [Deployment issue #11](https://github.com/fmu-zwiers-ecuador/BEAM_Prototype3/issues/11)
 
-[#11]: https://github.com/fmu-zwiers-ecuador/BEAM_Prototype3/issues/11
+1. In a bench checkout, check out the PR commit and record its ID, the Pi model,
+   and the attached hardware. Back up `config/config.json` outside the checkout
+   because detection updates it. Use the bench supervisor at `10.42.0.30` for
+   network-mode startup. Enable LoRa only for a bench run with the matching
+   radio hardware and supervisor.
+2. Record which launcher-related services, timers, and cron entries are active.
+   Temporarily stop `beamnode.service` if present and pause anything else that
+   starts a second copy of a launcher-managed process, including standalone
+   motion and power services. Check for leftover processes before starting.
+3. Use the node's Python 3.11+ environment with the hardware modules installed.
+   For motion verification, attach the camera and PIR and set
+   `motion_capture.merge_worker_enabled` to `true`. Detection sets the camera and
+   motion enable flags. Keep low-power mode inactive for motion testing, and
+   enable only the matching power backend if the bench Pi has power hardware.
+   A fresh venv can inherit system-installed modules such as Picamera2. Install
+   PortAudio development headers before building PyAudio if needed.
 
-1. Confirm detection runs and record the command and PID of each configured
-   child. Confirm the selected low-power backend is the only one running.
-2. Terminate the scheduler child. Check the launcher log and confirm one
-   replacement PID appears within about 15 seconds under normal polling.
-   Repeat the exit check for enabled motion and merge children.
-3. Press Ctrl-C during monitoring. The launcher terminates its managed
-   children and kills any that exceed the shutdown wait. Confirm the child
-   PIDs are gone before restarting the service.
+   ```sh
+   python3 -m venv --system-site-packages .venv
+   . .venv/bin/activate
+   python -m pip install -e '.[node]'
+   python -c 'import beamnode.paths, spidev, RPi.GPIO, serial, picamera2'
+   python -u src/beamnode/cli/launcher.py
+   ```
+4. In a second terminal, confirm `detect.log` reports detection complete and
+   `launcher.log` reaches the monitoring loop. Find the launcher PID with
+   `pgrep -af 'cli/launcher[.]py'`. Use
+   `ps --ppid "$launcher_pid" -o pid,ppid,stat,args` after setting
+   `launcher_pid` to the PID you found. Record each child's command and PID.
+   Expect one scheduler, one of each enabled motion child, and one power
+   process if a backend is enabled.
+5. Set `scheduler_pid` to the recorded scheduler PID and run
+   `kill -TERM "$scheduler_pid"`. Check for exactly one replacement
+   within about 15 seconds under normal polling, with the other PIDs stable.
+   Repeat for the motion trigger and merge worker one at a time if enabled.
+6. Press Ctrl-C in the launcher's terminal and check that the launcher and all
+   recorded child PIDs have exited. Search by script name to check for
+   duplicates or orphans. Restore the config backup and the original service,
+   timer, and cron state.
+
+Record the tested commit, hardware, before and after PIDs, and relevant log
+lines in the PR. Shipping at 13:00 Eastern is covered by the mocked launcher
+test. Schedule the supervision run outside that window unless the node is set
+up to ship disposable bench data.
