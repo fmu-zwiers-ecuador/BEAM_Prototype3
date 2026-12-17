@@ -6,6 +6,7 @@
 
 import json
 import subprocess
+import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -107,7 +108,7 @@ def run_sensor_once(sensor, params=None):
         return
 
     log(f"[INFO] Running {sensor} at {datetime.now(EASTERN_TZ).strftime('%H:%M:%S %Z')}")
-    cmd = ["python3", str(script_path)]
+    cmd = [sys.executable, str(script_path)]
     if sensor in SUDO_SENSORS:
         cmd.insert(0, "sudo")
 

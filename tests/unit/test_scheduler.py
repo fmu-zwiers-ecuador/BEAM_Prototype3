@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import unittest
 from datetime import datetime, timedelta
 from unittest.mock import call, patch
@@ -86,9 +87,9 @@ class SchedulerTimeoutTests(unittest.TestCase):
         self.assertIn("Invalid timeout_sec", log_mock.call_args.args[0])
 
     def test_timed_out_sensor_is_logged_and_later_sensor_runs(self):
-        timeout = subprocess.TimeoutExpired(["python3", "/tmp/slow.py"], 1)
+        timeout = subprocess.TimeoutExpired([sys.executable, "/tmp/slow.py"], 1)
         completed = subprocess.CompletedProcess(
-            ["python3", "/tmp/fast.py"],
+            [sys.executable, "/tmp/fast.py"],
             returncode=0,
             stdout="",
             stderr="",
@@ -115,13 +116,13 @@ class SchedulerTimeoutTests(unittest.TestCase):
             run_mock.call_args_list,
             [
                 call(
-                    ["python3", "/tmp/slow.py"],
+                    [sys.executable, "/tmp/slow.py"],
                     capture_output=True,
                     text=True,
                     timeout=1,
                 ),
                 call(
-                    ["python3", "/tmp/fast.py"],
+                    [sys.executable, "/tmp/fast.py"],
                     capture_output=True,
                     text=True,
                     timeout=30,
