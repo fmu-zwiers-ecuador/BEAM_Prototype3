@@ -25,6 +25,10 @@ MAX_PACKET_BYTES = 200
 ACK_TIMEOUT = 20
 MAX_RETRIES = 5
 TX_RX_TURNAROUND = 0.1
+# END is retried until the supervisor confirms the file is saved (END_ACK "ok").
+# A file counts as sent, and is deleted, only after that confirmation.
+END_ACK_TIMEOUT = 20
+END_MAX_RETRIES = 5
 DEFAULT_DATA_DIR = "/home/pi/data"
 DEFAULT_STORAGE_DIR = "/home/pi/storage"
 RUN_ID = datetime.datetime.now(EASTERN_TZ).strftime("%Y%m%dT%H%M%S%Z")
@@ -188,6 +192,40 @@ def wait_for_ack(file_id, chunk_index, timeout):
     log(f"DEBUG: ACK timeout for file_id {file_id}, chunk {chunk_index}")
     return None
 
+def wait_for_end_ack(file_id, timeout):
+    """Wait for the supervisor's END_ACK for this file, node and run.
+
+    Returns its status ("ok" means saved; anything else is a rejection), or None
+    on timeout. END_ACKs for another node, file or run are ignored.
+    """
+    start = time.time()
+    while time.time() - start < timeout:
+        pkt = rfm9x.receive(timeout=0.25)
+        if not pkt:
+            continue
+        try:
+            msg = json.loads(pkt.decode())
+        except Exception as e:
+            log(f"DEBUG: Failed to decode packet: {e}")
+            continue
+        if (
+            isinstance(msg, dict)
+            and msg.get("type") == "END_ACK"
+            and msg.get("f") == file_id
+            and msg.get("n") == NODE_ID
+            and msg.get("r") == RUN_ID
+        ):
+            log(f"DEBUG: END_ACK matched for file_id {file_id}: {msg.get('s')}")
+            return msg.get("s")
+        log(f"DEBUG: Ignoring packet while waiting for END_ACK: {msg}")
+    log(f"DEBUG: END_ACK timeout for file_id {file_id}")
+    return None
+
+def retry_backoff(attempt):
+    """Randomized exponential backoff before retry number `attempt` (1-based)."""
+    backoff = min(RETRY_BACKOFF_MAX, RETRY_BACKOFF_BASE * (2 ** (attempt - 1)))
+    return random.uniform(0.5 * backoff, 1.5 * backoff)
+
 # --- MAIN SEND ---
 def send_file(path):
     file_id = make_file_id(path)
@@ -238,8 +276,7 @@ def send_file(path):
             else:
                 retries[i] += 1
                 log(f"Timeout for chunk {i}, retry {retries[i]}/{MAX_RETRIES}")
-                backoff = min(RETRY_BACKOFF_MAX, RETRY_BACKOFF_BASE * (2 ** (retries[i] - 1)))
-                time.sleep(random.uniform(0.5 * backoff, 1.5 * backoff))
+                time.sleep(retry_backoff(retries[i]))
 
         if not acked:
             log(f"Failed to deliver chunk {i}")
@@ -254,10 +291,26 @@ def send_file(path):
         "checksum": checksum
     }
 
-    wait_for_channel_clear()
-    send_packet(end_pkt)
-    log("File sent!")
-    return True
+    for attempt in range(1, END_MAX_RETRIES + 1):
+        wait_for_channel_clear()
+        log(f"Sending END {attempt}/{END_MAX_RETRIES}")
+        send_packet(end_pkt)
+        time.sleep(TX_RX_TURNAROUND)
+
+        status = wait_for_end_ack(file_id, END_ACK_TIMEOUT)
+        if status == "ok":
+            log("File sent and confirmed saved by supervisor!")
+            return True
+        if status is not None:
+            log(f"Supervisor rejected {file_id} (END_ACK status {status!r})")
+            return False
+
+        log(f"No END_ACK for {file_id}, attempt {attempt}/{END_MAX_RETRIES}")
+        if attempt < END_MAX_RETRIES:
+            time.sleep(retry_backoff(attempt))
+
+    log(f"Supervisor never confirmed {file_id}; keeping the source")
+    return False
 
 def iter_json_files(root_dir, recursive=True):
     root = Path(root_dir)

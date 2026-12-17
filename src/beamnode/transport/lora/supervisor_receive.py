@@ -2,6 +2,7 @@ import time, json, base64, zlib, hashlib
 import os, re
 import sys
 import atexit
+from collections import OrderedDict
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -19,6 +20,16 @@ ACK_BACKOFF = 0.12
 ACK_REPEATS = 2
 ACK_REPEAT_GAP = 0.08
 ACK_JITTER_MAX = 0.18
+
+# Recently finalized transfers, so a repeated END (its END_ACK was lost) is
+# acknowledged again without writing a second file. Bounded by count and age;
+# a sender's whole END retry window is a few minutes.
+completed = OrderedDict()
+COMPLETED_MAX = 256
+COMPLETED_TTL_S = 3600
+
+END_ACK_OK = "ok"
+END_ACK_ERR = "err"
 
 # Where received files are stored on the supervisor.
 OUTPUT_DIR = "/home/pi/data"
@@ -115,10 +126,28 @@ def send_ack(file_id, node_id, chunk_index, received):
         "i": chunk_index,
         "received": list(received)
     }
-    packet = json.dumps(pkt)
+    _transmit_ack(json.dumps(pkt), (node_id, file_id, chunk_index))
+    log(f"ACK sent for {file_id}, chunk {chunk_index}, received chunks: {received}")
+
+
+def send_end_ack(file_id, node_id, run_id, status):
+    """Tell the sender whether its transfer was finalized (status "ok") or
+    permanently rejected (status "err")."""
+    pkt = {
+        "type": "END_ACK",
+        "f": file_id,
+        "n": node_id,
+        "r": run_id,
+        "s": status,
+    }
+    _transmit_ack(json.dumps(pkt), (node_id, file_id, "END"))
+    log(f"END_ACK {status} sent for node={node_id}, file_id={file_id}")
+
+
+def _transmit_ack(packet, jitter_key):
     # Give sender time to switch from TX to RX before ACK is sent.
     # Add jitter so the supervisor's ACKs don't consistently collide with other nodes.
-    time.sleep(ACK_BACKOFF + (ACK_JITTER_MAX * (hash((node_id, file_id, chunk_index)) & 0xFFFF) / 0xFFFF))
+    time.sleep(ACK_BACKOFF + (ACK_JITTER_MAX * (hash(jitter_key) & 0xFFFF) / 0xFFFF))
 
     # Send ACK more than once to improve reliability on lossy links.
     for attempt in range(ACK_REPEATS):
@@ -136,7 +165,17 @@ def send_ack(file_id, node_id, chunk_index, received):
     except AttributeError:
         pass
 
-    log(f"ACK sent for {file_id}, chunk {chunk_index}, received chunks: {received}")
+
+def prune_completed(now=None):
+    """Drop finalized-transfer records past COMPLETED_TTL_S or COMPLETED_MAX."""
+    now = time.monotonic() if now is None else now
+    while completed:
+        _, oldest = next(iter(completed.items()))
+        if len(completed) > COMPLETED_MAX or now - oldest["at"] > COMPLETED_TTL_S:
+            completed.popitem(last=False)
+        else:
+            break
+
 
 def handle_data(pkt):
     log(f"DEBUG: Received DATA packet - file_id: {pkt.get('f')}, chunk: {pkt.get('i')}")
@@ -145,6 +184,14 @@ def handle_data(pkt):
     run_id = pkt.get("r")
 
     key = (node_id, file_id)
+
+    prune_completed()
+    done = completed.get(key)
+    if done is not None:
+        # A late retransmission of an already-saved transfer: re-ACK the chunk
+        # without starting a new, never-finished transfer.
+        send_ack(file_id, node_id, pkt["i"], set(range(done["total"])))
+        return
 
     if key not in files:
         files[key] = {
@@ -168,6 +215,19 @@ def handle_end(pkt):
 
     key = (node_id, file_id)
 
+    prune_completed()
+    done = completed.get(key)
+    if done is not None:
+        if done["checksum"] == checksum and done["run_id"] == run_id:
+            log(f"Duplicate END for saved transfer node={node_id}, file_id={file_id}")
+            send_end_ack(file_id, node_id, run_id, END_ACK_OK)
+        else:
+            log(
+                f"END for saved transfer node={node_id}, file_id={file_id} "
+                "with a different checksum or run; not acknowledged"
+            )
+        return
+
     if key not in files:
         log(f"END for unknown transfer: node={node_id}, file_id={file_id}")
         return
@@ -183,20 +243,85 @@ def handle_end(pkt):
 
     if hashlib.md5(data).hexdigest() != checksum:
         log("Checksum failed")
+        send_end_ack(file_id, node_id, run_id, END_ACK_ERR)
         return
 
-    decompressed = zlib.decompress(data)
+    try:
+        decompressed = zlib.decompress(data)
+    except zlib.error as e:
+        log(f"Decompression failed for node={node_id}, file_id={file_id}: {e}")
+        send_end_ack(file_id, node_id, run_id, END_ACK_ERR)
+        return
 
     out_dir = get_node_output_dir(node_id, file.get("run_id") or run_id)
     filename = f"{node_num(node_id)}_{file_id}.json"
     out_path = os.path.join(out_dir, filename)
 
-    with open(out_path, "wb") as f:
-        f.write(decompressed)
+    try:
+        write_atomic(out_path, decompressed)
+    except OSError as e:
+        log(f"Write failed for {out_path}: {e}")
+        return
 
     log(f"Saved {out_path}")
 
     del files[key]
+    completed[key] = {
+        "run_id": run_id,
+        "checksum": checksum,
+        "total": total,
+        "out_path": out_path,
+        "at": time.monotonic(),
+    }
+    prune_completed()
+
+    # Only now, with the file complete on disk, may the sender delete its copy.
+    send_end_ack(file_id, node_id, run_id, END_ACK_OK)
+
+
+def write_atomic(path, data):
+    """Write data so the file is either absent or complete and on disk.
+
+    Writes to a temporary file in the same directory, fsyncs it, renames it over
+    the target, then fsyncs the directory where the platform supports it.
+    """
+    tmp_path = f"{path}.part"
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+
+    if hasattr(os, "O_DIRECTORY"):
+        dir_fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+
+
+def handle_message(msg):
+    """Dispatch one decoded packet. Errors are logged, never raised."""
+    try:
+        msg_type = msg.get("type")
+        if msg_type == "DATA":
+            handle_data(msg)
+        elif msg_type == "TIME_REQUEST":
+            node_id = msg.get("node_id", "unknown-node")
+            log(f"Received TIME_REQUEST from {node_id}")
+            send_time()
+        elif msg_type == "END":
+            handle_end(msg)
+    except Exception as e:
+        log(f"ERROR: Failed handling {msg.get('type') if isinstance(msg, dict) else msg!r}: {e!r}")
+
 
 def main():
     global rfm9x
@@ -215,21 +340,14 @@ def main():
 
         try:
             msg = json.loads(pkt.decode())
+            if not isinstance(msg, dict):
+                raise ValueError("packet is not a JSON object")
             log(f"DEBUG: Parsed message type: {msg.get('type')}")
         except Exception as e:
             log(f"DEBUG: Failed to decode packet: {e}")
             continue
 
-        if msg["type"] == "DATA":
-            handle_data(msg)
-
-        if msg["type"] == "TIME_REQUEST":
-            node_id = msg.get("node_id", "unknown-node")
-            log(f"Received TIME_REQUEST from {node_id}")
-            send_time()
-
-        elif msg["type"] == "END":
-            handle_end(msg)
+        handle_message(msg)
 
 
 if __name__ == "__main__":
