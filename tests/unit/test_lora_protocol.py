@@ -101,8 +101,26 @@ def test_send_file_stops_after_max_retries(monkeypatch: pytest.MonkeyPatch) -> N
     assert {packet["type"] for packet in packets} == {"DATA"}
 
 
+EndAck = tuple[str, str, str, str]
+
+
+@pytest.fixture(autouse=True)
+def end_acks(monkeypatch: pytest.MonkeyPatch) -> list[EndAck]:
+    """Isolate receiver state and record END_ACKs instead of transmitting them."""
+    sent: list[EndAck] = []
+    supervisor_receive.files.clear()
+    supervisor_receive.completed.clear()
+    supervisor_receive.NODE_OUTPUT_DIRS.clear()
+    monkeypatch.setattr(
+        supervisor_receive,
+        "send_end_ack",
+        lambda file_id, node_id, run_id, status: sent.append((file_id, node_id, run_id, status)),
+    )
+    return sent
+
+
 def test_receiver_acks_and_reassembles_valid_payload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end_acks: list[EndAck]
 ) -> None:
     payload = json.dumps({"sensor": "bme280", "value": 42}).encode()
     compressed = zlib.compress(payload)
@@ -150,20 +168,24 @@ def test_receiver_acks_and_reassembles_valid_payload(
     assert received[0].read_bytes() == payload
     assert acknowledgements[-1] == ("file-id", "node7", 0, {0, 1})
     assert ("node7", "file-id") not in supervisor_receive.files
+    assert end_acks == [("file-id", "node7", "run-id", "ok")]
 
 
 @pytest.mark.parametrize(
-    ("total", "checksum"),
+    ("total", "checksum", "expected_acks"),
     [
-        (2, None),
-        (1, "0" * 32),
+        (2, None, []),
+        (1, "0" * 32, [("file-id", "node7", "run-id", "err")]),
     ],
+    ids=["incomplete", "bad-checksum"],
 )
 def test_receiver_keeps_incomplete_or_bad_checksum_transfer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    end_acks: list[EndAck],
     total: int,
     checksum: str | None,
+    expected_acks: list[EndAck],
 ) -> None:
     compressed = zlib.compress(b"payload")
     supervisor_receive.files.clear()
@@ -195,13 +217,14 @@ def test_receiver_keeps_incomplete_or_bad_checksum_transfer(
 
     assert not list(tmp_path.rglob("*.json"))
     assert ("node7", "file-id") in supervisor_receive.files
+    # Never finalized: an incomplete transfer gets no END_ACK (the sender
+    # retries), a bad checksum gets a permanent "err".
+    assert end_acks == expected_acks
 
 
 def _receiver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Reset receiver state, redirect output and capture log lines."""
     logs: list[str] = []
-    supervisor_receive.files.clear()
-    supervisor_receive.NODE_OUTPUT_DIRS.clear()
     monkeypatch.setattr(supervisor_receive, "OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(supervisor_receive, "send_ack", lambda *args: None)
     monkeypatch.setattr(supervisor_receive, "log", logs.append)
@@ -231,7 +254,7 @@ def _deliver(payload: bytes, file_id: str = "file-id", run_id: str = "run-id") -
 
 
 def test_receiver_rejects_undecompressable_payload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end_acks: list[EndAck]
 ) -> None:
     _receiver(tmp_path, monkeypatch)
     end = _deliver(b"not zlib data")
@@ -240,10 +263,11 @@ def test_receiver_rejects_undecompressable_payload(
 
     assert not [p for p in tmp_path.rglob("*") if p.is_file()]
     assert ("node7", "file-id") in supervisor_receive.files
+    assert end_acks == [("file-id", "node7", "run-id", "err")]
 
 
 def test_receiver_write_failure_is_not_finalized(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end_acks: list[EndAck]
 ) -> None:
     _receiver(tmp_path, monkeypatch)
     end = _deliver(zlib.compress(b'{"ok": true}'))
@@ -251,11 +275,96 @@ def test_receiver_write_failure_is_not_finalized(
     def fail_replace(src: str, dst: str) -> None:
         raise OSError("disk full")
 
+    real_replace = supervisor_receive.os.replace
     monkeypatch.setattr(supervisor_receive.os, "replace", fail_replace)
     supervisor_receive.handle_end(end)
 
     assert not [p for p in tmp_path.rglob("*") if p.is_file()]
     assert ("node7", "file-id") in supervisor_receive.files
+    # A write failure may be transient: no END_ACK, so a retried END can recover.
+    assert end_acks == []
+
+    monkeypatch.setattr(supervisor_receive.os, "replace", real_replace)
+    supervisor_receive.handle_end(end)
+
+    assert len(list(tmp_path.rglob("*.json"))) == 1
+    assert end_acks == [("file-id", "node7", "run-id", "ok")]
+
+
+def test_duplicate_end_reacks_without_second_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end_acks: list[EndAck]
+) -> None:
+    _receiver(tmp_path, monkeypatch)
+    end = _deliver(zlib.compress(b'{"reading": 1}'))
+    writes: list[str] = []
+    real_write = supervisor_receive.write_atomic
+    monkeypatch.setattr(
+        supervisor_receive,
+        "write_atomic",
+        lambda path, data: (writes.append(path), real_write(path, data)),
+    )
+
+    supervisor_receive.handle_end(end)
+    supervisor_receive.handle_end(end)
+
+    assert len(writes) == 1
+    assert len(list(tmp_path.rglob("*.json"))) == 1
+    assert end_acks == [("file-id", "node7", "run-id", "ok")] * 2
+
+
+@pytest.mark.parametrize(
+    "change", [{"checksum": "0" * 32}, {"r": "other-run"}], ids=["checksum", "run"]
+)
+def test_duplicate_end_with_different_checksum_or_run_not_acked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end_acks: list[EndAck], change: dict
+) -> None:
+    _receiver(tmp_path, monkeypatch)
+    end = _deliver(zlib.compress(b'{"reading": 2}'))
+    supervisor_receive.handle_end(end)
+
+    supervisor_receive.handle_end({**end, **change})
+
+    assert len(end_acks) == 1
+    assert len(list(tmp_path.rglob("*.json"))) == 1
+
+
+def test_end_for_unknown_transfer_not_acked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end_acks: list[EndAck]
+) -> None:
+    _receiver(tmp_path, monkeypatch)
+
+    supervisor_receive.handle_end(
+        {"type": "END", "f": "never-sent", "n": "node7", "r": "run-id", "checksum": "0" * 32}
+    )
+
+    assert end_acks == []
+
+
+def test_duplicate_data_after_finalize_does_not_recreate_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _receiver(tmp_path, monkeypatch)
+    acks: list[tuple] = []
+    monkeypatch.setattr(supervisor_receive, "send_ack", lambda *args: acks.append(args))
+    payload = zlib.compress(b'{"reading": 3}')
+    supervisor_receive.handle_end(_deliver(payload))
+
+    _deliver(payload)
+
+    assert ("node7", "file-id") not in supervisor_receive.files
+    assert acks[-1] == ("file-id", "node7", 0, {0})
+
+
+def test_completed_record_is_bounded_by_count_and_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(supervisor_receive, "COMPLETED_MAX", 3)
+    for index in range(5):
+        supervisor_receive.completed[("node7", f"f{index}")] = {"at": 100.0 + index}
+
+    supervisor_receive.prune_completed(now=101.0)
+    assert list(supervisor_receive.completed) == [("node7", f"f{i}") for i in (2, 3, 4)]
+
+    supervisor_receive.prune_completed(now=103.5 + supervisor_receive.COMPLETED_TTL_S)
+    assert list(supervisor_receive.completed) == [("node7", "f4")]
 
 
 def test_receiver_survives_malformed_packets(
