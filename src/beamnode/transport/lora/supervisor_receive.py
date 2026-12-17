@@ -185,18 +185,70 @@ def handle_end(pkt):
         log("Checksum failed")
         return
 
-    decompressed = zlib.decompress(data)
+    try:
+        decompressed = zlib.decompress(data)
+    except zlib.error as e:
+        log(f"Decompression failed for node={node_id}, file_id={file_id}: {e}")
+        return
 
     out_dir = get_node_output_dir(node_id, file.get("run_id") or run_id)
     filename = f"{node_num(node_id)}_{file_id}.json"
     out_path = os.path.join(out_dir, filename)
 
-    with open(out_path, "wb") as f:
-        f.write(decompressed)
+    try:
+        write_atomic(out_path, decompressed)
+    except OSError as e:
+        log(f"Write failed for {out_path}: {e}")
+        return
 
     log(f"Saved {out_path}")
 
     del files[key]
+
+
+def write_atomic(path, data):
+    """Write data so the file is either absent or complete and on disk.
+
+    Writes to a temporary file in the same directory, fsyncs it, renames it over
+    the target, then fsyncs the directory where the platform supports it.
+    """
+    tmp_path = f"{path}.part"
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+
+    if hasattr(os, "O_DIRECTORY"):
+        dir_fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+
+
+def handle_message(msg):
+    """Dispatch one decoded packet. Errors are logged, never raised."""
+    try:
+        msg_type = msg.get("type")
+        if msg_type == "DATA":
+            handle_data(msg)
+        elif msg_type == "TIME_REQUEST":
+            node_id = msg.get("node_id", "unknown-node")
+            log(f"Received TIME_REQUEST from {node_id}")
+            send_time()
+        elif msg_type == "END":
+            handle_end(msg)
+    except Exception as e:
+        log(f"ERROR: Failed handling {msg.get('type') if isinstance(msg, dict) else msg!r}: {e!r}")
+
 
 def main():
     global rfm9x
@@ -215,21 +267,14 @@ def main():
 
         try:
             msg = json.loads(pkt.decode())
+            if not isinstance(msg, dict):
+                raise ValueError("packet is not a JSON object")
             log(f"DEBUG: Parsed message type: {msg.get('type')}")
         except Exception as e:
             log(f"DEBUG: Failed to decode packet: {e}")
             continue
 
-        if msg["type"] == "DATA":
-            handle_data(msg)
-
-        if msg["type"] == "TIME_REQUEST":
-            node_id = msg.get("node_id", "unknown-node")
-            log(f"Received TIME_REQUEST from {node_id}")
-            send_time()
-
-        elif msg["type"] == "END":
-            handle_end(msg)
+        handle_message(msg)
 
 
 if __name__ == "__main__":

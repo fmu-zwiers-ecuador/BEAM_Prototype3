@@ -197,6 +197,79 @@ def test_receiver_keeps_incomplete_or_bad_checksum_transfer(
     assert ("node7", "file-id") in supervisor_receive.files
 
 
+def _receiver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Reset receiver state, redirect output and capture log lines."""
+    logs: list[str] = []
+    supervisor_receive.files.clear()
+    supervisor_receive.NODE_OUTPUT_DIRS.clear()
+    monkeypatch.setattr(supervisor_receive, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(supervisor_receive, "send_ack", lambda *args: None)
+    monkeypatch.setattr(supervisor_receive, "log", logs.append)
+    return logs
+
+
+def _deliver(payload: bytes, file_id: str = "file-id", run_id: str = "run-id") -> dict:
+    """Feed one DATA packet carrying payload and return the matching END packet."""
+    supervisor_receive.handle_data(
+        {
+            "type": "DATA",
+            "f": file_id,
+            "n": "node7",
+            "r": run_id,
+            "i": 0,
+            "t": 1,
+            "d": base64.b64encode(payload).decode(),
+        }
+    )
+    return {
+        "type": "END",
+        "f": file_id,
+        "n": "node7",
+        "r": run_id,
+        "checksum": hashlib.md5(payload).hexdigest(),
+    }
+
+
+def test_receiver_rejects_undecompressable_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _receiver(tmp_path, monkeypatch)
+    end = _deliver(b"not zlib data")
+
+    supervisor_receive.handle_end(end)
+
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert ("node7", "file-id") in supervisor_receive.files
+
+
+def test_receiver_write_failure_is_not_finalized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _receiver(tmp_path, monkeypatch)
+    end = _deliver(zlib.compress(b'{"ok": true}'))
+
+    def fail_replace(src: str, dst: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(supervisor_receive.os, "replace", fail_replace)
+    supervisor_receive.handle_end(end)
+
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert ("node7", "file-id") in supervisor_receive.files
+
+
+def test_receiver_survives_malformed_packets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logs = _receiver(tmp_path, monkeypatch)
+
+    supervisor_receive.handle_message({"no": "type"})
+    supervisor_receive.handle_message({"type": "DATA", "f": "file-id"})
+    supervisor_receive.handle_message({"type": "END", "n": "node7"})
+
+    assert any("ERROR" in line for line in logs)
+
+
 def test_time_request_accepts_time_response(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeRadio:
         def __init__(self) -> None:
