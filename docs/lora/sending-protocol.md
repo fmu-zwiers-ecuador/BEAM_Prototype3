@@ -2,8 +2,9 @@
 
 BEAM nodes without mesh networking use RFM9x radios to request time and send
 compressed JSON files to a supervisor. The implementation lives in
-`src/beamnode/transport/lora/` and preserves the Prototype2 protocol while the
-reliability follow-ups in issues #22 and #23 remain blocked on the port.
+`src/beamnode/transport/lora/`. It keeps the Prototype2 packet format and adds
+an acknowledged END (END_ACK, issue #22) so a node deletes a file only after
+the supervisor has saved it.
 
 ## Roles and entry points
 
@@ -86,10 +87,27 @@ for selective retransmission.
 The checksum is MD5 over the complete **compressed** payload, not over the
 original JSON bytes. On END, the supervisor requires every chunk, joins them in
 index order, validates that checksum, decompresses the result, and writes the
-original bytes.
+original bytes atomically (temporary file, fsync, rename).
 
-The current protocol does not acknowledge END. See issue #22 before changing
-that behavior.
+### END_ACK
+
+```json
+{
+  "type": "END_ACK",
+  "f": "node7_..._reading",
+  "n": "node7",
+  "r": "20261113T120000EST",
+  "s": "ok"
+}
+```
+
+- `f`, `n`, `r`: copied from the END being answered
+- `s`: `ok` (the file is saved) or `err` (permanently rejected)
+
+The supervisor transmits END_ACK `ACK_REPEATS` times, like a chunk ACK. The
+sender accepts it only when `type`, `f`, `n` and `r` all match its own transfer.
+END_ACKs for another node, file or run are ignored. END_ACK is always smaller
+than the END it answers.
 
 ### TIME_REQUEST and TIME_RESPONSE
 
@@ -123,11 +141,57 @@ The port preserves these settings:
 | Inter-chunk jitter | 0-0.35 seconds |
 | Supervisor ACK repeats | 2 |
 | ACK repeat gap | 0.08 seconds |
+| END_ACK timeout (`END_ACK_TIMEOUT`) | 20 seconds |
+| Attempts per END (`END_MAX_RETRIES`) | 5 |
 
 Before transmitting, the sender samples the channel for activity. A missing
-ACK causes exponential randomized backoff. A chunk that exhausts all five
-attempts fails the file; the caller moves that file to the configured storage
-directory.
+ACK or END_ACK causes exponential randomized backoff. A chunk that exhausts all
+five attempts fails the file; the caller moves that file to the configured
+storage directory. A file whose END is never confirmed takes at most about
+five END_ACK timeouts plus backoff (roughly two minutes) to fail.
+
+## Finalization
+
+Supervisor, on END:
+
+| Transfer state | Supervisor action | END_ACK |
+|---|---|---|
+| Unknown (never seen, or forgotten after a restart) | Log | none |
+| Missing chunks | Log, keep the transfer | none |
+| Checksum mismatch | Log, keep the transfer | `err` |
+| Decompression fails | Log, keep the transfer | `err` |
+| Write fails | Log, keep the transfer | none (a later END can retry the write) |
+| Saved | Remember it as completed | `ok` |
+| Already completed, same checksum and run | Do not write again | `ok` |
+| Already completed, different checksum or run | Log | none |
+
+Completed transfers are remembered in memory for `COMPLETED_TTL_S` (1 hour), at
+most `COMPLETED_MAX` (256) of them, oldest dropped first. A late DATA packet for
+a completed transfer is ACKed again without starting a new transfer.
+
+Sender, after every DATA chunk is ACKed:
+
+```text
+send END ─► wait END_ACK_TIMEOUT ─┬─ END_ACK ok  ─► success: delete source
+   ▲                              ├─ END_ACK err ─► failure
+   │                              └─ timeout ─┬─ attempts < END_MAX_RETRIES ─► backoff ─┐
+   └──────────────────────────────────────────┼──────────────────────────────────────────┘
+                                              └─ attempts exhausted ─► failure
+```
+
+On failure the source is never deleted: `node_send.py` moves it to the
+configured storage directory, as for a failed DATA chunk, and exits 2.
+
+## Mixed versions and rollout
+
+| Supervisor | Node | Result |
+|---|---|---|
+| New | New | Acknowledged finalization |
+| New | Old | Works as before. The old node ignores END_ACK and still deletes after one END |
+| Old | New | **Every file fails.** The old supervisor saves the file but never sends END_ACK, so the node retries END, then moves the file to storage |
+
+**Upgrade supervisors before nodes.** There is no fallback to unacknowledged
+END: that fallback is the data-loss bug #22 fixes.
 
 ## Supervisor output
 
@@ -194,6 +258,38 @@ Use two non-deployed Pis and disposable data only.
 8. Run `node_time_request.py`, record the node time before and after, and retain
    the node and supervisor time-request logs.
 
+### Finalization recovery
+
+`tests/hardware/check_lora_finalization.py` runs the real sender or receiver
+with a radio proxy that drops chosen outgoing packets. Use a fresh, uniquely
+named fixture for each run.
+
+1. On the supervisor, stop the service and drop the first END_ACK burst:
+
+   ```bash
+   sudo systemctl stop lora-supervisor-receive.service
+   python3 tests/hardware/check_lora_finalization.py supervisor --drop-first-end-ack
+   ```
+
+2. On the node, put the fixture in a scratch directory and send it:
+
+   ```bash
+   python3 tests/hardware/check_lora_finalization.py node \
+       --dir /home/pi/lora-bench/data --storage /home/pi/lora-bench/storage
+   echo "exit $?"
+   ```
+
+   Expect exit 0, two ENDs (`sent={... 'END': 2}`), the fixture deleted, and a
+   supervisor log with `Duplicate END for saved transfer`.
+3. Repeat with a new fixture, a plain supervisor
+   (`check_lora_finalization.py supervisor`) and `--drop-first-end` on the node.
+   Expect exit 0 and `dropped={'END': 1}`.
+4. Stop the supervisor (Ctrl+C) and send one more fixture. Expect five ENDs,
+   exit 2, and the fixture in the storage directory.
+5. On the supervisor, confirm exactly one output file per delivered fixture and
+   compare its SHA-256 with the retained copy. Keep both logs, the printed
+   counts and the exit statuses, then restart `lora-supervisor-receive.service`.
+
 The automated protocol tests use fake radios and run without Raspberry Pi
 hardware:
 
@@ -203,8 +299,11 @@ python -m pytest -q tests/unit/test_lora_paths.py tests/unit/test_lora_protocol.
 
 ## Known limitations
 
-- END is not acknowledged, so a node can delete a source that the supervisor
-  never finalized. Tracked in #22.
+- Completed-transfer records live only in supervisor memory. If the receiver
+  restarts after saving a file but before the node hears END_ACK, the retried
+  END is unknown, the node moves its copy to storage, and the supervisor keeps
+  the saved file. Nothing is lost, but a later resend would be a second copy.
+- Files moved to the storage directory are not resent automatically.
 - The sender recursively selects every JSON file under its configured root and
   can remove files owned by other workflows. Tracked in #23.
 - The receiver does not yet validate radio-supplied run and file identifiers
