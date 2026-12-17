@@ -135,7 +135,7 @@
   "file_prefix": "recording_",
   "duration_sec": 300,
   "frequency": 60,
-  "sample_rate": 48000,
+  "sample_rate": 38400,
   "channels": 1,
   "format": "int16",
   "chunk": 1024,
