@@ -6,11 +6,12 @@ NAS. The runtime scripts are:
 
 - `src/beamnode/supervisor/ping_nodes_10min.py`
 - `src/beamnode/supervisor/retryqueue.py`
-- `src/beamnode/supervisor/retrylogic.sh`
+- `deploy/setup/set_retryservice.sh`
 - `src/beamnode/supervisor/move_supervisor_data_to_beamdrive.sh`
 
-Service and timer installation is tracked separately in issue #11. Do not add a
-second cron schedule for a workflow already managed by systemd.
+The [supervisor setup](../deployment/initial-node-or-supervisor-setup.md)
+installs `retryqueue.timer` at 13:10 Eastern and `beam-node-ping.timer` every
+ten minutes. Both run as `pi` and share a lock for `config/node_states.json`.
 
 ## Runtime paths
 
@@ -18,7 +19,7 @@ second cron schedule for a workflow already managed by systemd.
 |---|---|
 | Node state | `config/node_states.json` |
 | Node shipping source | `/home/pi/shipping` |
-| Supervisor staging root | `/home/pi/usbmnt/data` |
+| Supervisor staging root | `/mnt/beamnode-usb/data` |
 | Queue log | `/home/pi/logs/queue.log` |
 | NAS transfer helper | `src/beamnode/supervisor/move_supervisor_data_to_beamdrive.sh` |
 
@@ -29,11 +30,11 @@ reported when the NAS operation runs rather than crashing module import.
 
 ## Manual operation
 
-From the Prototype3 repository root:
+Run the systemd services to use the configured interpreter, mount, and lock:
 
 ```bash
-python3 src/beamnode/supervisor/ping_nodes_10min.py
-python3 src/beamnode/supervisor/retryqueue.py
+sudo systemctl start beam-node-ping.service
+sudo systemctl start retryqueue.service
 ```
 
 Use only a disposable bench node for an end-to-end run. Follow
@@ -45,8 +46,8 @@ checksum, and matching `queue.log` entries as evidence.
 1. Inspect `/home/pi/logs/queue.log` for the node name and failed step.
 2. Confirm the node address and transfer state in `config/node_states.json`.
 3. Verify the supervisor can reach the node over the BATMAN mesh.
-4. Confirm `/home/pi/usbmnt` is mounted and has enough free space.
-5. Correct the failed dependency, then rerun `retryqueue.py`.
+4. Confirm `/mnt/beamnode-usb` is mounted and has enough free space.
+5. Correct the failed dependency, then rerun `retryqueue.service`.
 6. Compare source and destination checksums before clearing or replacing any
    source data.
 

@@ -39,6 +39,11 @@ SYSTEMD_DIR="/etc/systemd/system"
 LOG_DIR="/home/pi/logs"
 CONFIG_PATH="$PROJECT_ROOT/config/config.json"
 
+if [[ ! -r "$LORA_DIR/node_send.py" || ! -r "$LORA_DIR/supervisor_receive.py" ]]; then
+  echo "LoRa runtime scripts are missing from $LORA_DIR." >&2
+  exit 1
+fi
+
 read_lora_config() {
   /usr/bin/python3 - "$CONFIG_PATH" <<'PY'
 import json
@@ -133,7 +138,8 @@ SUPERVISOR_ONCALENDAR="*-*-* $(to_calendar_time "$LORA_RECEIVE_TIME")"
 # The installer runs as root, but every LoRa process runs as pi.  Prepare the
 # directory and existing log files for that runtime user so rerunning the
 # installer also repairs files left behind by older deployments.
-install -d -o pi -g pi -m 0755 "$LOG_DIR"
+PI_GID=$(id -g pi)
+install -d -o pi -g "$PI_GID" -m 0755 "$LOG_DIR"
 for log_name in \
   lora_send.log \
   lora_listen.log \
@@ -147,25 +153,27 @@ do
     exit 1
   fi
   touch "$log_path"
-  chown pi:pi "$log_path"
+  chown "pi:$PI_GID" "$log_path"
   chmod 0644 "$log_path"
 done
 
 # Allow time sync script to set system clock without sudo prompt
 SUDOERS_DATE_FILE="/etc/sudoers.d/beamnode-date"
-cat > "$SUDOERS_DATE_FILE" <<'EOF'
-pi ALL=(ALL) NOPASSWD: /bin/date
+if [[ "$ROLE" == node && "$LORA_ENABLED" == true ]]; then
+  date_rule=$(mktemp /etc/sudoers.d/.beamnode-date.XXXXXX)
+  trap 'rm -f "$date_rule"' EXIT
+  cat > "$date_rule" <<'EOF'
+pi ALL=(root) NOPASSWD: /usr/bin/date ^-s [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$
 EOF
-chmod 440 "$SUDOERS_DATE_FILE"
-if ! visudo -cf "$SUDOERS_DATE_FILE" >/dev/null 2>&1; then
-  echo "ERROR: Invalid sudoers file: $SUDOERS_DATE_FILE" >&2
+  chmod 0440 "$date_rule"
+  if ! visudo -cf "$date_rule"; then
+    echo "ERROR: Invalid sudoers file: $SUDOERS_DATE_FILE" >&2
+    exit 1
+  fi
+  mv -fT "$date_rule" "$SUDOERS_DATE_FILE"
+else
   rm -f "$SUDOERS_DATE_FILE"
-  exit 1
 fi
-
-
-
-chmod +x "$LORA_DIR/node_send.py" "$LORA_DIR/supervisor_receive.py"
 
 if [[ "$ROLE" == "node" ]]; then
   echo "Config check: lora.enabled=$LORA_ENABLED, send_time=$LORA_SEND_TIME"

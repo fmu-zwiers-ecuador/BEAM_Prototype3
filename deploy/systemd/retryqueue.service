@@ -1,0 +1,13 @@
+[Unit]
+Description=BEAM supervisor retry queue
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/BEAM_Prototype3
+Environment=PYTHONPATH=/home/pi/BEAM_Prototype3/src
+Environment=BEAM_SUPERVISOR_USB_MOUNT=/mnt/beamnode-usb
+ExecStartPre=+/usr/local/sbin/beamnode-usb-backup-permissions --supervisor
+ExecStart=/usr/bin/flock /home/pi/logs/supervisor-state.lock /home/pi/.venvs/beamnode/bin/python -u /home/pi/BEAM_Prototype3/src/beamnode/supervisor/retryqueue.py

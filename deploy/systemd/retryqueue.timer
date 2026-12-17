@@ -1,0 +1,10 @@
+[Unit]
+Description=Run BEAM supervisor retry queue daily at 13:10 Eastern
+
+[Timer]
+OnCalendar=*-*-* 13:10:00 America/New_York
+Persistent=true
+Unit=retryqueue.service
+
+[Install]
+WantedBy=timers.target

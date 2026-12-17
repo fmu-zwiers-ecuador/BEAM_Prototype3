@@ -32,9 +32,10 @@ EASTERN_TZ = ZoneInfo("America/New_York")
 # ---------------------------------------------------
 JSON_FILEPATH = str(NODE_STATES_JSON)
 JSON_BACKUP_FILEPATH = JSON_FILEPATH + ".bak"
-SUPERVISOR_DATA_ROOT = "/home/pi/usbmnt/data"
+MANAGED_USB_MOUNT = os.environ.get("BEAM_SUPERVISOR_USB_MOUNT")
+SUPERVISOR_USB_MOUNT = MANAGED_USB_MOUNT or "/home/pi/usbmnt"
+SUPERVISOR_DATA_ROOT = os.path.join(SUPERVISOR_USB_MOUNT, "data")
 SUPERVISOR_USB_DEVICE = "/dev/sda1"
-SUPERVISOR_USB_MOUNT = "/home/pi/usbmnt"
 REMOTE_SHIP_DIR = "/home/pi/shipping"
 LOG_FILE = "/home/pi/logs/queue.log"
 NAS_REMOTE_SUBDIR = ":/BEAM_test_data/FEC/"
@@ -270,6 +271,13 @@ def fix_local_permissions(path):
 
     on_usb = path == SUPERVISOR_USB_MOUNT or path.startswith(SUPERVISOR_USB_MOUNT + os.sep)
 
+    if on_usb and MANAGED_USB_MOUNT:
+        writable = os.path.ismount(SUPERVISOR_USB_MOUNT) and os.access(
+            path, os.R_OK | os.W_OK | os.X_OK
+        )
+        if not writable:
+            log(f"ERROR: {path} is not writable on the mounted BEAMdrive. Check retryqueue.service.")
+        return writable
     if on_usb:
         remount_supervisor_usb_for_pi()
 
@@ -285,7 +293,7 @@ def fix_local_permissions(path):
         try:
             os.makedirs(path, exist_ok=True)
         except PermissionError:
-            log(f"WARNING: Could not create {path}. Run installation_bash/set_node_usb_backup_permissions.sh once with sudo to fix this permanently.")
+            log(f"WARNING: Could not create {path}. Check the BEAMdrive mount and pi permissions.")
             _permission_fix_cache[path] = False
             return False
 
@@ -301,10 +309,7 @@ def fix_local_permissions(path):
         # "Operation not permitted", even as root, so don't bother.
         log(
             f"WARNING: {path} is on a {fstype} filesystem and is not writable by "
-            f"{RUN_USER} after remounting with uid/gid/umask. Run "
-            f"installation_bash/set_node_usb_backup_permissions.sh once with sudo "
-            f"to fix the mount options permanently (this also updates /etc/fstab "
-            f"so it persists across reboots)."
+            f"{RUN_USER} after remounting with uid/gid/umask. Check the BEAMdrive mount options."
         )
         _permission_fix_cache[path] = False
         return False
@@ -316,9 +321,8 @@ def fix_local_permissions(path):
     for cmd in commands:
         if not run_cmd(cmd, f"Fixing permissions for {path}", stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True):
             log(
-                f"WARNING: Could not auto-fix permissions for {path}. Run "
-                f"installation_bash/set_node_usb_backup_permissions.sh once with sudo "
-                f"to fix this permanently."
+                f"WARNING: Could not auto-fix permissions for {path}. Check the BEAMdrive mount "
+                f"and pi permissions."
             )
             _permission_fix_cache[path] = False
             return False
@@ -492,6 +496,8 @@ echo "USB_BACKUP_SUCCESS dest=$DEST_DIR files=$file_count bytes=$byte_count mkdi
 def rsync_pull(full_hostname):
     """Pulls data from node to supervisor data root."""
     if not fix_local_permissions(SUPERVISOR_DATA_ROOT):
+        if MANAGED_USB_MOUNT:
+            return False
         log(f"{full_hostname}: WARNING - continuing transfer; {SUPERVISOR_DATA_ROOT} may already be writable.")
 
     # The trailing slash on remote_source is critical to pull CONTENTS, not the folder
@@ -607,6 +613,9 @@ def move_to_beamdrive():
 
 def clear_supervisor_data():
     """Deletes supervisor data after successful NAS and BEAMDrive backups."""
+    if MANAGED_USB_MOUNT and not os.path.ismount(SUPERVISOR_USB_MOUNT):
+        log("ERROR: BEAMdrive was unmounted before cleanup.")
+        return False
     fix_local_permissions(SUPERVISOR_DATA_ROOT)
     try:
         for item in os.scandir(SUPERVISOR_DATA_ROOT):

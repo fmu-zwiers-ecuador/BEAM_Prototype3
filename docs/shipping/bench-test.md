@@ -8,7 +8,7 @@ Original test by Alexander Lance (Nov 2025, reviewed by Dr. Paul Zwiers and Raiz
 
 - Supervisor Raspberry Pi and at least one node (`node1`, `node2` or `node3`), on the same network. Wi-Fi is not required.
 - The Prototype3 repository checked out at `/home/pi/BEAM_Prototype3` on every Pi. With no Wi-Fi, copy updates to the supervisor by USB drive and `rsync` them from the supervisor to each node.
-- On the supervisor: package installed (`.venv/bin/pip install -e .`) and `.env` created (see [README.md](README.md#installation-supervisor)).
+- On the supervisor: [role setup](../deployment/initial-node-or-supervisor-setup.md) completed, `.env` configured for the test, and a disposable volume labeled `BEAMdrive` connected.
 - Passwordless SSH from the supervisor to each node (`ssh -o BatchMode=yes pi@node1.local true` must succeed).
 - Correct clocks on all Pis (`date -u`).
 
@@ -26,7 +26,7 @@ echo test > /home/pi/data/test.txt
 **3. Ship on the node.**
 
 ```bash
-python3 /home/pi/BEAM_Prototype3/src/beamnode/storage/shipping.py
+/home/pi/.venvs/beamnode/bin/python /home/pi/BEAM_Prototype3/src/beamnode/storage/shipping.py
 ls -l /home/pi/shipping
 ```
 
@@ -39,25 +39,24 @@ ping -c 3 node2.local
 ssh pi@node2.local 'ls -l /home/pi/shipping'
 ```
 
-**5. Run the queue on the supervisor.** To inspect the pulled data afterwards, leave `NAS_PATH` unset for this test. The NAS step then fails and the supervisor deliberately does not clear `/home/pi/usbmnt/data/`. (If the NAS and BEAMdrive copies both succeed, the folder is cleared.)
+**5. Run the queue on the supervisor.** To inspect the pulled data afterwards, leave `NAS_PATH` unset for this test. The NAS step then fails and the supervisor keeps `/mnt/beamnode-usb/data/` for inspection.
 
 ```bash
-/home/pi/BEAM_Prototype3/.venv/bin/python \
-  /home/pi/BEAM_Prototype3/src/beamnode/supervisor/retryqueue.py
+sudo systemctl start retryqueue.service
 ```
 
 **6. Verify.**
 
 ```bash
 tail -n 50 /home/pi/logs/queue.log
-ls -1 /home/pi/usbmnt/data
-ls -l /home/pi/usbmnt/data/<newest folder>/
+ls -1 /mnt/beamnode-usb/data
+find /mnt/beamnode-usb/data -type f -name test.txt
 ```
 
 ## Pass criteria
 
 - Step 3 creates a correctly named and dated folder in `/home/pi/shipping/`.
-- Step 5 logs `TRANSFER SUCCESS` for the node, and the folder appears in `/home/pi/usbmnt/data/` with the same contents.
+- Step 5 logs `TRANSFER SUCCESS` for the node, and the folder appears in `/mnt/beamnode-usb/data/` with the same contents.
 - The node's `/home/pi/shipping/` is empty afterwards (`Remote folder cleared`).
 - Repeating steps 2 to 5 adds a new timestamped folder and does not overwrite earlier ones.
 - The node's USB drive has a new `shipping_archive/<hostname>-<timestamp>/` folder.

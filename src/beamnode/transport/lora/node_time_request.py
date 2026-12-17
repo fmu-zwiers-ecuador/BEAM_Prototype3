@@ -77,7 +77,7 @@ def main():
     if timestamp:
         # Set system time using the received timestamp
         try:
-            subprocess.run(["sudo", "date", "-s", timestamp], check=True)
+            subprocess.run(["sudo", "-n", "/usr/bin/date", "-s", timestamp], check=True)
             print(f"System time set to: {timestamp}")
         except subprocess.CalledProcessError as e:
             print(f"Failed to set system time: {e}")
