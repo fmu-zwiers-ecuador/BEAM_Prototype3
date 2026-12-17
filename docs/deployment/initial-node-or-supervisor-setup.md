@@ -19,6 +19,8 @@ Use Raspberry Pi OS Bookworm or newer with systemd, Python 3.11 or newer, and a 
    ```
 
    A fresh install needs Internet access for packages. When the packages and `/home/pi/.venvs/beamnode` are already ready, add `--skip-packages`. Setup configures missing mesh services and keeps an existing mesh configuration on rerun. Add `--configure-network` to rerun the network installers deliberately. Use the node's assigned mesh address and the matching SSID and frequency. The default gateway and launcher expect the supervisor at `10.42.0.30`.
+
+   Supervisor setup installs gateway packages before starting BATMAN, which can interrupt the current uplink. If an earlier install lost connectivity during this step, reconnect the supervisor and rerun setup with packages enabled.
 4. On the supervisor, configure the uplink locally with the files in [`deploy/network`](../../deploy/network/README.md). Set `NAS_PATH` in the checkout's `.env`, and set up SSH keys for `pi` on the supervisor to reach each node and the NAS. Verify with `ssh -o BatchMode=yes pi@node1.local true` using an assigned node hostname. See the [shipping bench test](../shipping/bench-test.md).
 
 ## Hardware access

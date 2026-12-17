@@ -55,6 +55,10 @@ PY
     fi
     apt-get update
     apt-get install -y "${packages[@]}"
+    if [[ "$role" == supervisor ]]; then
+      # BATMAN setup may drop the uplink used for package downloads.
+      bash "$network_dir/SupervisorGateway_Setup.sh" --packages-only
+    fi
 
     runuser -u pi -- /usr/bin/python3 -m venv --system-site-packages "${python%/bin/python}"
     if [[ "$role" == node ]]; then

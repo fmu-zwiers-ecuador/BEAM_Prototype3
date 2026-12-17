@@ -18,7 +18,7 @@ if [[ "$configure_network" == true ]] || ! systemctl cat batman.service >/dev/nu
   bash "$network_dir/batman/install_batman.sh"
 fi
 if [[ "$configure_network" == true ]] || ! systemctl cat batman-gateway.service >/dev/null 2>&1; then
-  bash "$network_dir/SupervisorGateway_Setup.sh"
+  bash "$network_dir/SupervisorGateway_Setup.sh" --skip-packages
 fi
 systemctl enable --now batman.service batman-gateway.service
 
