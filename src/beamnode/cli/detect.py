@@ -22,6 +22,12 @@ import serial
 import serial.tools.list_ports
 from picamera2 import Picamera2
 
+from beamnode.hardware.serial_ports import (
+    SerialPortNotFound,
+    describe_port,
+    port_is_present,
+    resolve_anemometer_port,
+)
 from beamnode.paths import CONFIG_JSON
 
 CONFIG_PATH = str(CONFIG_JSON)
@@ -315,36 +321,40 @@ def detect_audiomoth():
 
 # ---------------- Anemometer ---------------- #
 
-def detect_anemometer():
+def _load_anemometer_cfg():
     try:
-        ports = serial.tools.list_ports.comports()
-        detected = False
-        other_usb_present = False
-        for port in ports:
-            device = port.device
-            if device == "/dev/ttyUSB1":
-                try:
-                    ser = serial.Serial(device, 9600, timeout=1)
-                    ser.close()
-                    print(f"Arduino/Anemometer detected on {device}")
-                    set_config_flag(CONFIG_PATH, "anemometer", "enabled", True)
-                    detected = True
-                except Exception:
-                    detected = False
-            elif device.startswith("/dev/ttyUSB") or device.startswith("/dev/ttyACM"):
-                other_usb_present = True
+        with open(CONFIG_PATH, "r") as f:
+            return json.load(f).get("anemometer", {}) or {}
+    except Exception:
+        return {}
 
-        if detected and not other_usb_present:
-            return
 
-        if other_usb_present and not detected:
-            print("Arduino/Anemometer not detected: other USB/ACM ports present and /dev/ttyUSB1 not detected")
-        else:
-            print("Arduino/Anemometer not detected")
+def detect_anemometer():
+    """Mark the anemometer present when its port resolves by config or USB id."""
+    comports = serial.tools.list_ports.comports
+    try:
+        choice = resolve_anemometer_port(_load_anemometer_cfg(), comports)
+        # A configured port is used without enumerating, so confirm it is attached.
+        if choice.source == "config" and not port_is_present(choice.device, comports):
+            seen = "; ".join(describe_port(p) for p in comports()) or "none"
+            print(
+                f"Arduino/Anemometer not detected: configured port {choice.device} "
+                f"is not attached. Ports seen: {seen}"
+            )
+            set_config_flag(CONFIG_PATH, "anemometer", "enabled", False)
+            return False
+    except SerialPortNotFound as e:
+        print(f"Arduino/Anemometer not detected: {e}")
         set_config_flag(CONFIG_PATH, "anemometer", "enabled", False)
+        return False
     except Exception as e:
         print(f"Anemometer detection failed: {e}")
         set_config_flag(CONFIG_PATH, "anemometer", "enabled", False)
+        return False
+
+    print(f"Arduino/Anemometer detected on {choice.device} ({choice.source})")
+    set_config_flag(CONFIG_PATH, "anemometer", "enabled", True)
+    return True
 
 
 # ---------------- Air Quality (PMS Frame over I2C) ---------------- #
