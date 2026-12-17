@@ -1,0 +1,12 @@
+[Unit]
+Description=BEAM supervisor DHCP on wlan1
+Requires=wpa_supplicant@wlan1.service
+After=batman.service wpa_supplicant@wlan1.service
+
+[Service]
+ExecStart=/usr/sbin/dhcpcd --nobackground --nohook wpa_supplicant --noipv4ll --timeout 0 wlan1
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -49,6 +49,8 @@ PY
     if [[ "$role" == node ]]; then
       packages+=(python3-pyaudio portaudio19-dev python3-picamera2 python3-spidev
         python3-rpi.gpio python3-gpiozero alsa-utils i2c-tools openssh-server)
+    else
+      packages+=(wpasupplicant dhcpcd-base)
     fi
     if [[ "$role" == supervisor || "$lora_enabled" == false ]]; then
       packages+=(batctl iw rfkill chrony)

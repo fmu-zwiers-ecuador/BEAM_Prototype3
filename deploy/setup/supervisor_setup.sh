@@ -22,5 +22,11 @@ if [[ "$configure_network" == true ]] || ! systemctl cat batman-gateway.service 
 fi
 systemctl enable --now batman.service batman-gateway.service
 
+uplink_status=0
+bash "$network_dir/wlan1.sh" || uplink_status=$?
 configure_lora supervisor
 "$setup_dir/set_retryservice.sh"
+if (( uplink_status != 0 )); then
+  echo "The supervisor timers are installed. Supervisor setup stopped with a wlan1 uplink error." >&2
+fi
+exit "$uplink_status"
